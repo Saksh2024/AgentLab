@@ -40,8 +40,14 @@ export interface AnalysisReport {
   promptVersionId: string;
   successScore: number;
   hasFailures: boolean;
-  checklistResults: { criteria: string; passed: boolean; details: string }[];
+  // evaluated === false means no model scored this item (offline analysis), so the UI must not show a pass/fail mark.
+  checklistResults: { criteria: string; passed: boolean; details: string; evaluated?: boolean }[];
   sentimentScore: number; // -1.0 to 1.0
+  sentimentLabel?: 'positive' | 'neutral' | 'negative';
+  // Set only on reports produced by a real analysis run. Reports without it are seeded sample data.
+  analysisMode?: 'live' | 'offline' | 'fallback';
+  // The full rewritten prompt from that run, so "Evolve" can save it later (suggestedPromptImprovement is just the summary).
+  improvedPrompt?: string;
   tokenCount: number;
   latencyMs: number;
   costUsd: number;
