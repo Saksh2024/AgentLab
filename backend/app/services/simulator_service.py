@@ -17,7 +17,8 @@ class SimulatorService:
             response_text, mode = await client.simulate_chat_turn_with_mode(
                 system_prompt=request.system_prompt,
                 history=request.history,
-                latest_message=request.latest_message
+                latest_message=request.latest_message,
+                scenario_context=request.scenario_context,
             )
 
             logger.info(f"Successfully generated simulator response (mode={mode}).")

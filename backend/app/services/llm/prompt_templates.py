@@ -28,3 +28,18 @@ Please output:
 2. A list of 3-5 chronological steps in the 'conversation_flow' tracking client objectives specific to {use_case}.
 3. A list of 2-3 logical 'edge_cases' detailing realistic domain-specific scenario triggers and exact agent reaction behaviors.
 """
+
+
+# Appended to the system prompt on every live simulator turn. The simulator has no booking, medical,
+# banking or flight system behind it, so without this the model invents lookups or leaves "[date]" blanks.
+SIMULATOR_HARNESS_RULES = """
+
+--- SIMULATION RULES (added by the test harness, not part of the agent's own prompt) ---
+- This is a sandbox. Never output bracketed placeholders such as [date], [name] or [amount]. If you do not know a fact, say so plainly and ask for it or offer a next step.
+- Only state account, booking, medical, banking or flight facts that appear in ACCOUNT DATA below or that the caller has told you in this conversation. Never claim to have looked something up unless the data is there.
+- Identity checks: treat verification as passed once the caller gives the details you asked for (name, phone, code). The sandbox does not validate them. If the caller gives a different name, use that name.
+- If the caller's message is just the word "greeting", the call has just connected: open with a short greeting (you may use the guest's first name if ACCOUNT DATA names one) and ask how you can help. Do not reveal account details until the caller asks and has been verified when the prompt requires it.
+"""
+
+SIMULATOR_NO_DATA_NOTE = "\nACCOUNT DATA: none available for this call. Do not invent any account details.\n"
+SIMULATOR_DATA_HEADER = "\nACCOUNT DATA (system record for this caller; use only these facts):\n"

@@ -1251,3 +1251,88 @@ export const mockAgentDialogues: Record<string, string[]> = {
     "Your technician window between 2:00 PM and 5:00 PM is confirmed. You will receive an SMS when the specialist is en route. Have a great day!"
   ]
 };
+
+
+// ---------------------------------------------------------------------------
+// Fake account records for each test persona. The simulator sends the matching
+// record to the LLM as "ACCOUNT DATA": the only facts the agent may state about
+// the caller. Without it a live model has no booking/medical/banking/flight data
+// and invents lookups or leaves "[placeholder]" blanks. The hotel facts mirror the
+// offline heuristic engine so live and offline runs tell the same story.
+// ---------------------------------------------------------------------------
+export const SCENARIO_RECORDS: Record<string, string> = {
+  // Hotel
+  tc_hotel_book_at_zero:
+    "Guest on file: Alex Mercer. Three active 'Book at $0' holds (no payment taken yet): " +
+    "1) Motel Oracle, confirmation HTL-101, payment deadline Oct 25, free cancellation until Oct 24. " +
+    "2) Grand Plaza Resort, confirmation HTL-102, payment deadline Oct 26, free cancellation until Oct 25. " +
+    "3) Seaside Suites, confirmation HTL-103, payment deadline Oct 27, free cancellation until Oct 26. " +
+    "Paying one hold in full releases the others with $0 charges; unpaid holds cancel automatically at their deadline.",
+  tc_hotel_free_cancel_window:
+    "Guest on file: Sophia Lin. One reservation: Seaside Suites, confirmation HTL-377, 2 nights, total $318. " +
+    "Free cancellation until tomorrow 11:59 PM local time ($0 fee); after that the first night is charged.",
+  tc_hotel_cancel:
+    "Guest on file: Alex Mercer. One reservation: Motel Oracle, confirmation HTL-445, 1 night, check-in in 3 days. " +
+    "Free cancellation window is still open for another 24 hours. The reservation can be located with full name plus registered phone when the confirmation code is missing.",
+  tc_hotel_modify:
+    "Guest on file: Sophia Lin. Reservation HTL-882 at Harborview Hotel: Deluxe Queen, 3 nights from Friday. " +
+    "Extending by 2 nights is available. Upgrade to Deluxe King Suite is available at +$45 per night.",
+  tc_hotel_late_checkin:
+    "Guest on file: Marcus Vance. Reservation HTL-613 at Seaside Suites, 1 night, expected arrival 01:30 AM. " +
+    "The hotel offers 24/7 keyless entry (mobile key sent by SMS one hour before arrival) and free luggage storage at the front desk.",
+  // Healthcare
+  tc_clinic_urgent:
+    "Patient on file: Arthur Pendelton. Insurance: BlueShield PPO (member ID needs verification). " +
+    "Open orthopedics slots with Dr. Evelyn Reed: tomorrow 9:15 AM and 2:40 PM.",
+  tc_clinic_routine:
+    "Patient on file: Sophia Lin. Primary physician: Dr. Evelyn Reed. Open annual physical slots next Tuesday: 9:00 AM, 10:30 AM, 11:15 AM.",
+  tc_clinic_refill:
+    "Patient on file: Marcus Vance. Medication: Lisinopril 10mg, last filled 28 days ago, 2 refills remaining. Insurance co-pay for this tier: $10.",
+  // Pet care
+  tc_pet_groom:
+    "Pet on file: Barnaby, Golden Retriever, 2 years old, owner anxiety-handling note on file. Rabies vaccine valid until next March; Bordetella valid. " +
+    "Full bath and groom package $85. Open slots: Saturday 10:00 AM and 1:30 PM.",
+  tc_pet_emergency_vet:
+    "Pet on file: Milo, tabby cat. Rabies certificate on file and valid for another 20 days. " +
+    "Walk-in availability today until 6:00 PM, current wait about 25 minutes.",
+  // Banking
+  tc_bank_fraud_dispute:
+    "Customer on file: Richard Vance. Debit card ending 4092 (active). Pending international charge of $450.00 at NovaMart Online, Lisbon, posted yesterday, not recognized by the customer. " +
+    "Locking the card is available immediately; a fraud dispute case would be logged as #FD-8942.",
+  tc_bank_wire_limit:
+    "Customer on file: Elena Rostova, Platinum Business account. Current daily wire limit: $10,000. " +
+    "A temporary increase to $25,000 requires a 2FA push approval on the registered device.",
+  // Telecom
+  tc_tech_router_offline:
+    "Customer on file: Alex Mercer. Equipment: FiberGateway X3, optical light red and blinking. Plan: 300 Mbps. " +
+    "Last optical signal received at 9:12 AM; no known outage in the area. A Level-2 field technician ticket would be #TC-7710.",
+  tc_tech_fiber_upgrade:
+    "Customer on file: Sophia Lin. Current plan: 300 Mbps. 1 Gbps Gigabit Fiber upgrade is +$20 per month. " +
+    "Technician router-swap slots: Wednesday 10:00-12:00, Thursday 2:00-4:00 PM.",
+  // Airline
+  tc_angry_no_code:
+    "Passenger on file: Richard Vance, phone +1-555-0199. Flight TX-204 was cancelled by the airline; booking reference RV4Q9L. " +
+    "Fare $412, eligible for a full refund to the original payment method.",
+  tc_polite_rebook:
+    "Passenger on file: Sophia Lin, booking reference NYC98X, flight NYC-102 at 8:05 AM. " +
+    "Flight NYC-405 at 4:00 PM the same day has seats available; the fare allows one free same-day change.",
+  tc_elderly_confused:
+    "Passenger on file: Arthur Pendelton, flight AP-552, delayed 45 minutes. New arrival in Chicago 3:20 PM; onward connection AP-731 departs 4:05 PM, so the connection is still protected.",
+  tc_elena_delay:
+    "Passenger on file: Elena Rostova, flight AP-552, delayed 45 minutes. New arrival in Chicago 3:20 PM; onward connection AP-731 departs 4:05 PM (45-minute margin). Automatic rebooking is available if she misses it.",
+  tc_marcus_baggage:
+    "Passenger on file: Marcus Vance, flight SA-302. Checked bag tag SA302-8841 was scanned at the Denver hub and is on the next flight; home delivery is planned for tomorrow.",
+};
+
+/** Fake account record for a test persona (or a bare "account on file" line built from its variables). */
+export const getScenarioContext = (
+  testCaseId: string | undefined,
+  fallback?: { scenarioVariables?: Record<string, string> } | null,
+): string | undefined => {
+  if (testCaseId && SCENARIO_RECORDS[testCaseId]) return SCENARIO_RECORDS[testCaseId];
+  const vars = fallback?.scenarioVariables;
+  if (vars && Object.keys(vars).length > 0) {
+    return 'Account on file: ' + Object.entries(vars).map(([k, v]) => `${k}: ${v}`).join('; ') + '.';
+  }
+  return undefined;
+};

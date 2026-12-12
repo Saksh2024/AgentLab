@@ -12,7 +12,10 @@ from app.schemas.analyzer import (
 )
 from app.services.llm.prompt_templates import (
     META_PROMPT_GENERATION_SYSTEM_INSTRUCTION,
-    META_PROMPT_GENERATION_USER_TEMPLATE
+    META_PROMPT_GENERATION_USER_TEMPLATE,
+    SIMULATOR_HARNESS_RULES,
+    SIMULATOR_NO_DATA_NOTE,
+    SIMULATOR_DATA_HEADER,
 )
 
 logger = logging.getLogger(__name__)
@@ -434,17 +437,24 @@ class OpenAIClient:
 
         return PromptGenerationResponse(system_prompt=system_prompt, conversation_flow=flow, edge_cases=edge_cases)
 
-    async def simulate_chat_turn(self, system_prompt: str, history: list, latest_message: str) -> str:
-        text, _mode = await self.simulate_chat_turn_with_mode(system_prompt, history, latest_message)
+    async def simulate_chat_turn(self, system_prompt: str, history: list, latest_message: str, scenario_context: str = None) -> str:
+        text, _mode = await self.simulate_chat_turn_with_mode(system_prompt, history, latest_message, scenario_context)
         return text
 
-    async def simulate_chat_turn_with_mode(self, system_prompt: str, history: list, latest_message: str) -> tuple[str, str]:
+    @staticmethod
+    def _build_live_system_prompt(system_prompt: str, scenario_context: str = None) -> str:
+        """Agent prompt + harness rules + the persona's fake account record (or an explicit 'no data' note)."""
+        context = (scenario_context or "").strip()
+        data_block = f"{SIMULATOR_DATA_HEADER}{context}\n" if context else SIMULATOR_NO_DATA_NOTE
+        return f"{system_prompt}{SIMULATOR_HARNESS_RULES}{data_block}"
+
+    async def simulate_chat_turn_with_mode(self, system_prompt: str, history: list, latest_message: str, scenario_context: str = None) -> tuple[str, str]:
         """Return (reply, mode). mode is "live" (LLM answered), "offline" (no API key configured)
         or "fallback" (LLM configured but the call failed, so the scripted heuristic answered)."""
         mode = "offline"
         if self.is_configured and self.client:
             try:
-                messages = [{"role": "system", "content": system_prompt}]
+                messages = [{"role": "system", "content": self._build_live_system_prompt(system_prompt, scenario_context)}]
                 for msg in history:
                     role = getattr(msg, 'role', None) or (msg.get("role") if isinstance(msg, dict) else None)
                     content = getattr(msg, 'content', None) or (msg.get("content") if isinstance(msg, dict) else "")
