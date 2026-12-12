@@ -37,9 +37,9 @@
 
 ### Backend Stack
 * **Framework**: FastAPI + Uvicorn (`http://localhost:8000`)
-* **Database**: SQLite (`agentlab.db`) via SQLAlchemy / Direct Connection
-* **LLM Integration**: `AsyncOpenAI` client with Structured Outputs parsing (`gpt-4o`, `gpt-4o-mini`).
-* **Offline Fallback Engine**: Deep domain-specific heuristic compiler and dialogue simulator operating when `OPENAI_API_KEY` is absent or unconfigured.
+* **Database**: SQLite (`agentlab.db`) through Python's built-in `sqlite3` (one table, `prompt_versions`)
+* **LLM Integration**: `AsyncOpenAI` client pointed at any OpenAI-compatible endpoint through `OPENAI_BASE_URL` / `OPENAI_MODEL` (Google Gemini in the deployed setup). Structured Outputs parsing, with a JSON-mode retry.
+* **Offline Fallback Engine**: Deep domain-specific heuristic compiler and dialogue simulator operating when `OPENAI_API_KEY` is absent, or when a live call fails. Every simulator reply says which path produced it (`mode`: `live`, `offline` or `fallback`).
 
 ---
 
@@ -57,15 +57,15 @@
 ### 3. Simulator Deck (`/simulator`)
 * **Live Audio/Text Sandbox**: Simulates turn-based customer conversations against active prompt versions.
 * **Dynamic Domain Customer Profiles**: Automatically detects the domain of the active prompt version and loads matching test personas (e.g. Hotel Guest, Patient, Pet Owner).
-* **Intent & Entity Processing**: Smart intent classifier prioritizing cancellations, modifications, and refunds over generic keywords, with entity extraction (e.g., hotel names).
+* **Intent & Entity Processing**: Smart intent classifier prioritizing cancellations, modifications, and refunds over generic keywords, with entity extraction (e.g., hotel names). (Offline engine only.)
+* **Persona Account Records**: Each test persona has a fake account record (`SCENARIO_RECORDS` in `frontend/src/services/mockDb.ts`) that is sent to the live model as `scenario_context`. The model may state only facts from that record or from the caller, and the harness rules forbid bracketed placeholders and invented lookups.
+* **Reply-Source Badge**: Shows whether the latest reply came from the live LLM, the offline rules, a fallback after a failed LLM call, or no backend at all (`unreachable`).
 
 ### 4. Quality Analyzer (`/analyzer`)
-* **Transcript QA Evaluator**: Scans conversation turns for anti-patterns:
-  * `Ignored Customer Statement` (e.g., missing fallback verification when primary code is lost)
-  * `Hallucination` (e.g., missing fee/refund clarity)
-  * `Poor Empathy` (e.g., transactional tone under customer frustration)
-  * `Overly Verbose` (e.g., utterances exceeding 2-3 sentences)
-* **Auto-Evolution Engine**: Synthesizes targeted rules to patch identified vulnerabilities and outputs an evolved system prompt.
+* **Transcript QA Evaluator**: The LLM sorts failures into 12 categories (`Ignored customer statement`, `Hallucination`, `Poor empathy`, `Wrong language`, `Repeated response`, `Conversation dead end`, `Missed objective`, `Poor escalation`, `Incorrect information`, `Overly verbose`, `Missing account data`, `Other`) with a severity of Low, Medium, High or Critical, a reason and a suggested fix. `Missing account data` covers placeholders and invented lookups: the application must supply the data, so the prompt is told to say it cannot see it instead of assuming it.
+* **Checklist Scoring**: The selected prompt version's checklist is sent with the transcript. The model returns pass/fail plus one sentence of evidence per item, and a customer-sentiment label.
+* **Measured Facts**: Mode, latency and token counts are measured by the backend, never produced by the model. Offline analysis shows "Not evaluated" for the checklist and "n/a" for model figures.
+* **Auto-Evolution Engine**: Outputs a complete rewritten prompt. Applying it saves a new numbered version in SQLite; a stored report keeps its rewritten prompt so it can be applied later. Offline, the same step uses rule-based patches.
 
 ### 5. Prompt Evolution (`/evolution`)
 * **Version Diff Registry**: Compares prompt versions side-by-side with line-by-line diff highlighting, change descriptions, and score gain history.
@@ -77,12 +77,28 @@
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `POST` | `/api/v1/prompts/generate` | Generates system instructions, dialogue pipeline, and edge cases. |
-| `POST` | `/api/v1/simulator/chat` | Processes a turn in the simulator and returns the voice agent response. |
-| `POST` | `/api/v1/analyzer/analyze` (or `/evaluate`) | Evaluates a transcript for failure modes and returns an improved prompt. |
+| `POST` | `/api/v1/simulator/chat` | Processes a turn. Body: `system_prompt`, `history`, `latest_message`, optional `scenario_context`. Returns `response` and `mode` (`live`, `offline`, `fallback`). |
+| `POST` | `/api/v1/analyzer/analyze` (or `/evaluate`) | Evaluates a transcript. Body: `original_system_prompt`, `transcript`, optional `checklist`. Returns `failures`, `checklist_results`, `customer_sentiment`, `improvement_summary`, `improved_prompt`, `mode`, `latency_ms`, `prompt_tokens`, `completion_tokens`. May save a new version. |
 | `GET` | `/api/v1/versions/` | Fetches all prompt versions from SQLite database. |
 | `POST` | `/api/v1/versions/` | Persists a new prompt version to SQLite database. |
 | `GET` | `/api/v1/versions/{id}/diff` | Computes structured line-by-line diff for a prompt version. |
 | `GET` | `/health` | Health check endpoint returning backend status. |
+
+---
+
+## LLM settings (backend env vars)
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `OPENAI_API_KEY` | unset | Key for the LLM provider. Unset or `offline` means offline rule engine only. |
+| `OPENAI_BASE_URL` | provider default | Address of an OpenAI-compatible API (for example Gemini's or Groq's). |
+| `OPENAI_MODEL` | `gemini-3.5-flash` | Model name. Check that your provider still serves it: a retired model returns HTTP 404 and the app silently falls back to the offline rules. |
+| `SIMULATOR_MAX_TOKENS` | `1024` | Ceiling for one simulator reply. Thinking models spend part of it on hidden reasoning, so a small cap cuts replies off mid-sentence. |
+| `LLM_REASONING_EFFORT` | unset | Optional (`low`, ...). Sent as `reasoning_effort` to providers that support it. |
+
+Frontend: `VITE_API_BASE_URL` must end in `/api/v1` and is only read when the site is built, so redeploy the frontend after changing it.
+
+**Free-tier limits:** free LLM keys allow only a small number of requests per day (a Gemini free key returned HTTP 429 after 20 requests per model). When that happens the simulator badge shows `fallback`.
 
 ---
 

@@ -1,5 +1,5 @@
 import logging
-from app.schemas.analyzer import TranscriptAnalysisRequest, TranscriptAnalysisResponse
+from app.schemas.analyzer import TranscriptAnalysisRequest, AnalysisApiResponse
 from app.services.llm.client import OpenAIClient
 from app.services.version_service import VersionService
 from app.schemas.version import PromptVersionCreate
@@ -10,16 +10,18 @@ class AnalyzerService:
     def __init__(self, llm_client: OpenAIClient = None):
         self.llm_client = llm_client
 
-    async def analyze(self, request: TranscriptAnalysisRequest) -> TranscriptAnalysisResponse:
+    async def analyze(self, request: TranscriptAnalysisRequest) -> AnalysisApiResponse:
         logger.info(f"Initiating transcript analysis. Transcript length: {len(request.transcript)} turns.")
         
         client = self.llm_client or OpenAIClient()
         
         try:
-            response = await client.analyze_transcript(
+            analysis, meta = await client.analyze_transcript_with_meta(
                 system_prompt=request.original_system_prompt,
-                transcript=request.transcript
+                transcript=request.transcript,
+                checklist=request.checklist,
             )
+            response = AnalysisApiResponse(**analysis.model_dump(), **meta)
             
             logger.info(f"Successfully analyzed transcript. Identified {len(response.failures)} failures.")
             

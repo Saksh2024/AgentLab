@@ -5,7 +5,6 @@ import {
   CheckCircle2, 
   XCircle, 
   Clock, 
-  DollarSign, 
   AlertTriangle,
   Lightbulb,
   Sparkles,
@@ -30,7 +29,23 @@ interface AnalyzerApiResponse {
   failures: IdentifiedFailure[];
   improvement_summary: string;
   improved_prompt: string;
+  checklist_results?: { criteria: string; passed: boolean; evidence: string }[];
+  customer_sentiment?: 'positive' | 'neutral' | 'negative';
+  // Measured by the server, never invented by the model (null when nothing was measured).
+  mode?: 'live' | 'offline' | 'fallback';
+  latency_ms?: number | null;
+  prompt_tokens?: number | null;
+  completion_tokens?: number | null;
 }
+
+const SEVERITY_PENALTY: Record<string, number> = { Critical: 40, High: 25, Medium: 15, Low: 5 };
+const SENTIMENT_SCORE = { positive: 0.6, neutral: 0, negative: -0.5 } as const;
+const SENTIMENT_LABEL = { positive: 'Friendly', neutral: 'Neutral', negative: 'Irritated / Frustrated' } as const;
+const MODE_NOTE: Record<string, string> = {
+  live: 'Analysed by the LLM',
+  offline: 'Offline rule-based analysis (no API key): no per-item checklist scoring',
+  fallback: 'LLM call failed: rule-based analysis shown',
+};
 
 export const AnalyzerPage: React.FC = () => {
   const navigate = useNavigate();
@@ -95,7 +110,8 @@ export const AnalyzerPage: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           original_system_prompt: promptToAnalyze,
-          transcript: transcriptMessages
+          transcript: transcriptMessages,
+          checklist: activeTab === 'runs' ? targetVersion?.checklistConstraints : undefined
         })
       });
 
@@ -109,27 +125,35 @@ export const AnalyzerPage: React.FC = () => {
 
       // If analyzing a saved conversation run, update its report in store
       if (activeTab === 'runs' && selectedRun) {
-        const successScore = Math.max(20, 100 - (data.failures.length * 20));
+        const successScore = Math.max(
+          0,
+          100 - data.failures.reduce((sum, f) => sum + (SEVERITY_PENALTY[f.severity] ?? 10), 0)
+        );
+        const sentiment = data.customer_sentiment ?? 'neutral';
+        const scored = data.checklist_results ?? [];
+        const checklistItems = targetVersion?.checklistConstraints ?? [];
         const updatedReport: AnalysisReport = {
           id: `an_live_${Date.now()}`,
           conversationId: selectedRun.id,
           promptVersionId: selectedRun.promptVersionId,
           successScore: successScore,
           hasFailures: data.failures.length > 0,
-          checklistResults: (targetVersion?.checklistConstraints || [
-            'Warmly greet customer',
-            'Mandatory identity verification',
-            'Empathetic de-escalation',
-            'Max 2-3 sentences'
-          ]).map((c, i) => ({
-            criteria: c,
-            passed: data.failures.length === 0 || i !== 1,
-            details: data.failures.length === 0 ? 'Passed compliance' : (data.failures[0]?.reason || 'Checklist item failure')
-          })),
-          sentimentScore: data.failures.length > 0 ? -0.4 : 0.6,
-          tokenCount: 820,
-          latencyMs: 640,
-          costUsd: 0.007,
+          // Real per-item results from the model; when none were scored (offline analysis) say so instead of guessing.
+          checklistResults: scored.length > 0
+            ? scored.map(r => ({ criteria: r.criteria, passed: r.passed, details: r.evidence, evaluated: true }))
+            : checklistItems.map(c => ({
+                criteria: c,
+                passed: true,
+                details: 'Not evaluated (offline analysis cannot score checklist items).',
+                evaluated: false
+              })),
+          sentimentScore: SENTIMENT_SCORE[sentiment],
+          sentimentLabel: sentiment,
+          analysisMode: data.mode ?? 'live',
+          improvedPrompt: data.improved_prompt,
+          tokenCount: (data.prompt_tokens ?? 0) + (data.completion_tokens ?? 0),
+          latencyMs: data.latency_ms ?? 0,
+          costUsd: 0,
           rootCauseExplanation: data.failures.length > 0 
             ? data.failures.map(f => `[${f.severity}] ${f.failure_type}: ${f.reason}`).join(' | ')
             : 'No interaction failures detected. Conversation followed standard guidelines.',
@@ -155,9 +179,11 @@ export const AnalyzerPage: React.FC = () => {
         ? customPrompt 
         : (targetVersion?.systemPrompt || 'You are an AI customer support agent.');
 
-      const improvedPrompt = liveReport?.improved_prompt || (
-        prevPrompt + "\n" + (selectedRun?.analysisReport?.suggestedPromptImprovement || "Evolved system instructions with anti-hallucination guardrails.")
-      );
+      const improvedPrompt = liveReport?.improved_prompt || selectedRun?.analysisReport?.improvedPrompt;
+      if (!improvedPrompt) {
+        setAnalysisError('This stored report has no rewritten prompt. Re-run the analysis to generate one.');
+        return;
+      }
 
       const summary = liveReport?.improvement_summary || (
         selectedRun?.analysisReport?.suggestedPromptImprovement || "Auto-evolved prompt via transcript analysis."
@@ -464,6 +490,40 @@ export const AnalyzerPage: React.FC = () => {
               )}
             </div>
 
+            {/* Measured facts, sentiment and the per-item checklist from this run */}
+            <div className="p-3.5 rounded-xl border border-zinc-800 bg-[#08080a] space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-400 font-semibold">
+                <span>{MODE_NOTE[liveReport.mode ?? 'live']}</span>
+                <span className="font-mono text-zinc-500 shrink-0">
+                  {liveReport.latency_ms != null ? `${liveReport.latency_ms}ms` : 'n/a'}
+                  {' · '}
+                  {liveReport.prompt_tokens != null && liveReport.completion_tokens != null
+                    ? `${liveReport.prompt_tokens + liveReport.completion_tokens} tokens`
+                    : 'tokens n/a'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[10px] text-zinc-400 font-semibold">
+                <span>Customer Sentiment</span>
+                <span className="text-zinc-200">{SENTIMENT_LABEL[liveReport.customer_sentiment ?? 'neutral']}</span>
+              </div>
+              {liveReport.checklist_results && liveReport.checklist_results.length > 0 ? (
+                <div className="space-y-1.5 pt-1.5 border-t border-zinc-850">
+                  {liveReport.checklist_results.map((r, idx) => (
+                    <div key={idx} className="flex items-start gap-2 text-[11px]">
+                      {r.passed ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                      ) : (
+                        <XCircle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                      )}
+                      <span className="text-zinc-300"><strong>{r.criteria}:</strong> <span className="text-zinc-500">{r.evidence}</span></span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[10px] text-zinc-600 pt-1.5 border-t border-zinc-850">No checklist was scored for this analysis.</p>
+              )}
+            </div>
+
             {/* Improvement Summary */}
             <div className="p-4 rounded-xl border border-indigo-500/30 bg-indigo-500/5 space-y-2">
               <h4 className="text-[10px] font-bold text-indigo-300 flex items-center gap-1.5 uppercase tracking-wider">
@@ -500,39 +560,53 @@ export const AnalyzerPage: React.FC = () => {
         ) : selectedRun?.analysisReport ? (
           /* Stored Analysis Report */
           <div className="space-y-6">
-            {/* KPI Metrics */}
+            {/* Measured facts: shown only for real analysis runs; seeded sample reports get "n/a" */}
+            <p className="text-[10px] text-zinc-500 leading-relaxed">
+              {selectedRun.analysisReport.analysisMode
+                ? MODE_NOTE[selectedRun.analysisReport.analysisMode]
+                : 'Sample data: this report was not produced by an analysis run. Run the analysis to get real results.'}
+            </p>
             <div className="grid grid-cols-2 gap-3">
               <div className="p-3 border border-zinc-850 rounded-xl bg-[#08080a] space-y-1">
-                <span className="text-[9px] font-mono text-zinc-500 block uppercase tracking-wider">Average Latency</span>
+                <span className="text-[9px] font-mono text-zinc-500 block uppercase tracking-wider">Analysis Latency</span>
                 <span className="text-sm font-bold text-zinc-200 flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5 text-zinc-500" />
-                  {selectedRun.analysisReport.latencyMs}ms
+                  {selectedRun.analysisReport.analysisMode === 'live' ? `${selectedRun.analysisReport.latencyMs}ms` : 'n/a'}
                 </span>
               </div>
               <div className="p-3 border border-zinc-850 rounded-xl bg-[#08080a] space-y-1">
-                <span className="text-[9px] font-mono text-zinc-500 block uppercase tracking-wider">Execution Cost</span>
+                <span className="text-[9px] font-mono text-zinc-500 block uppercase tracking-wider">Tokens Used</span>
                 <span className="text-sm font-bold text-zinc-200 flex items-center gap-1">
-                  <DollarSign className="w-3.5 h-3.5 text-indigo-400" />
-                  ${selectedRun.analysisReport.costUsd.toFixed(3)}
+                  <FileText className="w-3.5 h-3.5 text-indigo-400" />
+                  {selectedRun.analysisReport.analysisMode === 'live' && selectedRun.analysisReport.tokenCount > 0
+                    ? selectedRun.analysisReport.tokenCount
+                    : 'n/a'}
                 </span>
               </div>
             </div>
 
             {/* Sentiment Gauge */}
-            <div className="p-4 border border-zinc-850 rounded-xl bg-[#08080a] space-y-2">
-              <div className="flex items-center justify-between text-[10px] text-zinc-400 font-semibold">
-                <span>Customer Sentiment</span>
-                <span className={selectedRun.analysisReport.sentimentScore > 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                  {selectedRun.analysisReport.sentimentScore > 0 ? 'Friendly' : 'Irritated / Frustrated'}
-                </span>
-              </div>
-              <div className="w-full bg-zinc-900 rounded-full h-1.5 overflow-hidden">
-                <div 
-                  className={`h-1.5 rounded-full ${selectedRun.analysisReport.sentimentScore > 0 ? 'bg-emerald-500' : 'bg-rose-500'}`}
-                  style={{ width: `${Math.round(((selectedRun.analysisReport.sentimentScore + 1) / 2) * 100)}%` }}
-                />
-              </div>
-            </div>
+            {(() => {
+              const report = selectedRun.analysisReport;
+              const sentiment = report.sentimentLabel ?? (report.sentimentScore > 0 ? 'positive' : 'negative');
+              const tone = sentiment === 'positive' ? 'emerald' : sentiment === 'neutral' ? 'zinc' : 'rose';
+              return (
+                <div className="p-4 border border-zinc-850 rounded-xl bg-[#08080a] space-y-2">
+                  <div className="flex items-center justify-between text-[10px] text-zinc-400 font-semibold">
+                    <span>Customer Sentiment</span>
+                    <span className={tone === 'emerald' ? 'text-emerald-400' : tone === 'zinc' ? 'text-zinc-300' : 'text-rose-400'}>
+                      {SENTIMENT_LABEL[sentiment]}
+                    </span>
+                  </div>
+                  <div className="w-full bg-zinc-900 rounded-full h-1.5 overflow-hidden">
+                    <div
+                      className={`h-1.5 rounded-full ${tone === 'emerald' ? 'bg-emerald-500' : tone === 'zinc' ? 'bg-zinc-500' : 'bg-rose-500'}`}
+                      style={{ width: `${Math.round(((report.sentimentScore + 1) / 2) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Checklist results */}
             <div className="space-y-2.5">
@@ -541,7 +615,9 @@ export const AnalyzerPage: React.FC = () => {
                 {selectedRun.analysisReport.checklistResults.map((result, idx) => (
                   <div key={idx} className="p-2.5 border border-zinc-850 rounded-lg bg-zinc-950/40 text-xs flex items-start gap-2.5">
                     <div className="mt-0.5">
-                      {result.passed ? (
+                      {result.evaluated === false ? (
+                        <span className="w-4 h-4 inline-flex items-center justify-center text-zinc-600 font-bold">-</span>
+                      ) : result.passed ? (
                         <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                       ) : (
                         <XCircle className="w-4 h-4 text-rose-400" />
@@ -579,8 +655,9 @@ export const AnalyzerPage: React.FC = () => {
                 </p>
                 <button 
                   onClick={handleApplyEvolution}
-                  disabled={isEvolving}
-                  className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs text-white font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  disabled={isEvolving || !selectedRun.analysisReport.improvedPrompt}
+                  title={selectedRun.analysisReport.improvedPrompt ? undefined : 'Re-run the analysis to generate a rewritten prompt'}
+                  className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-xs text-white font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   {isEvolving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <GitCommit className="w-3.5 h-3.5" />}
                   Evolve System Prompt & View Diff

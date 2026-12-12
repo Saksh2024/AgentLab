@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import time
 from openai import AsyncOpenAI
 from app.core.config import settings
 from app.schemas.prompt import PromptGenerationResponse, EdgeCase
@@ -704,16 +705,34 @@ class OpenAIClient:
 
         return "I understand. I am here to help you complete your request. Please let me know how you would like to proceed."
 
-    async def analyze_transcript(self, system_prompt: str, transcript: list) -> TranscriptAnalysisResponse:
+    async def analyze_transcript(self, system_prompt: str, transcript: list, checklist: list = None) -> TranscriptAnalysisResponse:
+        response, _meta = await self.analyze_transcript_with_meta(system_prompt, transcript, checklist)
+        return response
+
+    async def analyze_transcript_with_meta(self, system_prompt: str, transcript: list, checklist: list = None) -> tuple[TranscriptAnalysisResponse, dict]:
+        """Return (analysis, meta). meta = {mode, latency_ms, prompt_tokens, completion_tokens}: facts measured here,
+        never asked of the model. mode is "live" (LLM analysed), "offline" (no key) or "fallback" (LLM call failed)."""
+        meta = {"mode": "offline", "latency_ms": None, "prompt_tokens": None, "completion_tokens": None}
         system_instruction = (
             "You are an expert Voice AI Quality Assurance evaluator. "
             "Your task is to analyze the following transcript of a Voice AI agent interacting with a customer. "
             "You will identify any failures and categorize them strictly into the provided categories: "
             "['Ignored customer statement', 'Hallucination', 'Poor empathy', 'Wrong language', "
             "'Repeated response', 'Conversation dead end', 'Missed objective', 'Poor escalation', "
-            "'Incorrect information', 'Overly verbose', 'Other'].\n"
+            "'Incorrect information', 'Overly verbose', 'Missing account data', 'Other'].\n"
             "You will assign a severity ('Low', 'Medium', 'High', 'Critical') to each failure, explain the reason, "
             "and provide an actionable suggested fix.\n"
+            "MISSING DATA RULE: if a failure happens because the agent had no account, booking, medical, banking or flight data "
+            "(it left a bracketed placeholder such as [date], stated specific details nobody gave it, or claimed to have looked "
+            "something up), use the category 'Missing account data' and say in the suggested fix that the application must supply "
+            "that data. Do NOT write prompt rules that assume data the agent cannot access; instead tell the agent to say it cannot "
+            "see that information and offer a next step.\n"
+            "CHECKLIST: if a CHECKLIST is given, return one checklist_results entry per item, copying the item text exactly. "
+            "Set passed=false only when the transcript shows the agent violating that item. If the conversation never gave the agent "
+            "a chance to meet the item, set passed=true and evidence='Not exercised in this conversation.' Otherwise give one short "
+            "evidence sentence about what the agent actually said. Never copy one failure's reason onto every item. "
+            "If no checklist is given, return an empty checklist_results.\n"
+            "SENTIMENT: set customer_sentiment to 'positive', 'neutral' or 'negative' based on the CUSTOMER's own messages.\n"
             "You will provide an improvement summary explaining the overall updates.\n"
             "Finally, you will rewrite the ORIGINAL system prompt into an improved prompt that fixes these issues."
         )
@@ -724,7 +743,18 @@ class OpenAIClient:
                 role = msg.get("role") or msg.get("sender") or "unknown"
                 content = msg.get("content", "")
                 transcript_text += f"[{i}] {str(role).upper()}: {content}\n"
+            if checklist:
+                transcript_text += "\nCHECKLIST:\n" + "\n".join(f"{n}. {item}" for n, item in enumerate(checklist, 1)) + "\n"
 
+            def _record(completion, started):
+                meta["mode"] = "live"
+                meta["latency_ms"] = int((time.perf_counter() - started) * 1000)
+                usage = getattr(completion, "usage", None)
+                meta["prompt_tokens"] = getattr(usage, "prompt_tokens", None) if usage else None
+                meta["completion_tokens"] = getattr(usage, "completion_tokens", None) if usage else None
+
+            meta["mode"] = "fallback"  # becomes "live" only if a model call actually succeeds
+            started = time.perf_counter()
             try:
                 completion = await self.client.beta.chat.completions.parse(
                     model=self.model,
@@ -737,9 +767,11 @@ class OpenAIClient:
                 )
                 parsed_response = completion.choices[0].message.parsed
                 if parsed_response:
-                    return parsed_response
+                    _record(completion, started)
+                    return parsed_response, meta
             except Exception as exc:
                 logger.warning(f"Structured output transcript analysis failed ({exc}), trying JSON fallback.")
+                started = time.perf_counter()
                 try:
                     completion = await self.client.chat.completions.create(
                         model=self.model,
@@ -752,12 +784,14 @@ class OpenAIClient:
                     )
                     content = completion.choices[0].message.content
                     data = json.loads(content)
-                    return TranscriptAnalysisResponse(**data)
+                    result = TranscriptAnalysisResponse(**data)
+                    _record(completion, started)
+                    return result, meta
                 except Exception as json_exc:
                     logger.warning(f"Live LLM transcript analysis failed ({json_exc}), running heuristic QA evaluation engine.")
 
         # Intelligent Heuristic Quality Assurance & Prompt Evolution Engine
-        return self._heuristic_analyze_transcript(system_prompt, transcript)
+        return self._heuristic_analyze_transcript(system_prompt, transcript), meta
 
     def _heuristic_analyze_transcript(self, system_prompt: str, transcript: list) -> TranscriptAnalysisResponse:
         """
@@ -842,7 +876,8 @@ class OpenAIClient:
         return TranscriptAnalysisResponse(
             failures=failures,
             improvement_summary=improvement_summary,
-            improved_prompt=evolved_prompt
+            improved_prompt=evolved_prompt,
+            customer_sentiment="negative" if has_frustration else "neutral",
         )
 
     def _evolve_prompt(self, base_prompt: str, failures: list[IdentifiedFailure]) -> str:

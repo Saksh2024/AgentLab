@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import List, Optional
+from typing import List, Literal, Optional
 from enum import Enum
 
 class FailureCategory(str, Enum):
@@ -13,6 +13,7 @@ class FailureCategory(str, Enum):
     POOR_ESCALATION = "Poor escalation"
     INCORRECT_INFORMATION = "Incorrect information"
     OVERLY_VERBOSE = "Overly verbose"
+    MISSING_DATA = "Missing account data"
     OTHER = "Other"
 
 class Severity(str, Enum):
@@ -27,11 +28,39 @@ class IdentifiedFailure(BaseModel):
     reason: str = Field(..., description="Detailed explanation of what went wrong")
     suggested_fix: str = Field(..., description="Actionable recommendation to fix this specific failure")
 
+class ChecklistResult(BaseModel):
+    criteria: str = Field(..., description="The checklist item being evaluated, copied exactly as given")
+    passed: bool = Field(..., description="True if the agent met the item (or the conversation never tested it)")
+    evidence: str = Field(..., description="One short sentence citing what the agent actually said or did")
+
 class TranscriptAnalysisRequest(BaseModel):
     original_system_prompt: str = Field(..., description="The system prompt used during the conversation")
     transcript: List[dict] = Field(..., description="The array of messages from the conversation (role, content)")
+    checklist: Optional[List[str]] = Field(
+        default=None, max_length=20,
+        description="Optional checklist of requirements to score pass/fail against the transcript"
+    )
 
 class TranscriptAnalysisResponse(BaseModel):
     failures: List[IdentifiedFailure] = Field(..., description="List of identified issues in the transcript")
     improvement_summary: str = Field(..., description="High-level summary of the improvements made")
     improved_prompt: str = Field(..., description="A complete, optimized rewrite of the original system prompt that addresses the failures")
+    checklist_results: List[ChecklistResult] = Field(
+        default_factory=list,
+        description="One entry per requested checklist item; empty when no checklist was supplied"
+    )
+    customer_sentiment: Literal["positive", "neutral", "negative"] = Field(
+        default="neutral",
+        description="The CUSTOMER's overall tone across the conversation, judged from the customer's own messages"
+    )
+
+
+class AnalysisApiResponse(TranscriptAnalysisResponse):
+    """What the API returns: the model's analysis plus facts measured by the server (never produced by the model)."""
+    mode: Literal["live", "offline", "fallback"] = Field(
+        default="live",
+        description="live = analysed by the LLM; offline = no API key (rule-based analysis); fallback = the LLM call failed"
+    )
+    latency_ms: Optional[int] = Field(default=None, description="Measured wall-clock time of the LLM analysis call")
+    prompt_tokens: Optional[int] = Field(default=None, description="Input tokens reported by the provider")
+    completion_tokens: Optional[int] = Field(default=None, description="Output tokens reported by the provider")
