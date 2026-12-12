@@ -454,13 +454,22 @@ class OpenAIClient:
                     
                 messages.append({"role": "user", "content": latest_message})
                 
-                completion = await self.client.chat.completions.create(
+                request_kwargs = dict(
                     model=self.model,
                     messages=messages,
                     temperature=0.7,
-                    max_tokens=250,
+                    max_tokens=settings.SIMULATOR_MAX_TOKENS,
                 )
-                return completion.choices[0].message.content, "live"
+                if settings.LLM_REASONING_EFFORT:
+                    request_kwargs["reasoning_effort"] = settings.LLM_REASONING_EFFORT
+                completion = await self.client.chat.completions.create(**request_kwargs)
+                choice = completion.choices[0]
+                if getattr(choice, "finish_reason", None) == "length":
+                    logger.warning(
+                        f"Simulator reply was cut off by the token limit (max_tokens={settings.SIMULATOR_MAX_TOKENS}, "
+                        f"model={self.model}). Raise SIMULATOR_MAX_TOKENS or set LLM_REASONING_EFFORT=low."
+                    )
+                return choice.message.content, "live"
             except Exception as exc:
                 mode = "fallback"
                 logger.warning(f"Live simulation turn failed ({exc!r}, base_url={self.base_url or 'default'}), falling back to heuristic dialog simulation.")
