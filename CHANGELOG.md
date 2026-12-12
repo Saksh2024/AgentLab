@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.6.0] - 2026-12-13
+
+Work after v1.5.0: making the live-LLM path honest and usable. Most items came from running the deployed app against a real model for the first time.
+
+### Added
+* **Reply-source label**: `POST /api/v1/simulator/chat` now returns `mode` (`live`, `offline` or `fallback`). The frontend keeps it as `simulatorMode` (plus `unreachable` when the API itself cannot be reached) and shows it in `SimulatorModeBadge`, replacing the old fake "Websocket Open" badge. The fallback warning log now includes the base URL, and API key / base URL values are trimmed of whitespace. Tests: `test_simulator_mode.py`.
+* **Persona account records**: each of the 19 test personas has a fake account record (`SCENARIO_RECORDS` in `frontend/src/services/mockDb.ts`; the hotel facts mirror the offline engine: Motel Oracle / Grand Plaza Resort / Seaside Suites). The frontend sends the selected persona's record as the new optional `scenario_context` field, and the backend gives it to the model as "ACCOUNT DATA", the only account facts it may use.
+* **Simulator harness rules** (`SIMULATOR_HARNESS_RULES`): never output bracketed placeholders such as `[payment deadline date]`, never claim a lookup that the data does not support, treat sandbox identity checks as passed once the caller supplies the asked-for details, and open briefly on the "greeting" turn.
+* **Analyzer scoring**: `POST /api/v1/analyzer/analyze` accepts an optional `checklist` and returns `checklist_results` (pass/fail plus one sentence of evidence per item), `customer_sentiment`, and server-measured `mode`, `latency_ms`, `prompt_tokens` and `completion_tokens`. New failure category **Missing account data** (12 categories now). Tests: `test_analyzer_meta.py` (7).
+* **Settings**: `SIMULATOR_MAX_TOKENS` (default 1024) and optional `LLM_REASONING_EFFORT` (e.g. `low`, for providers that support it).
+* `deploy/aws/` EC2 + Docker Compose runbook and `bootstrap.sh`; compose port configurable via `HTTP_PORT`. The runbook has never been executed (the AWS account could not launch EC2).
+
+### Changed
+* The simulator reply cap was a hard-coded 250 tokens. It is now `SIMULATOR_MAX_TOKENS`.
+* The Analyzer page no longer shows typed-in latency, cost, token and sentiment values, or checklist marks based on list position. It shows measured values or "n/a", scores each checklist item from the model's answer, and labels seeded reports as sample data. "Not evaluated" is shown for offline analysis. The success score now uses failure severity.
+
+### Fixed
+* **Replies cut off mid-sentence** on thinking models (Gemini 3.x Flash): hidden reasoning used up the 250-token cap, giving `finish_reason=length` after about 8-10 visible tokens. A warning is now logged whenever a reply is truncated.
+* **Wrong prompt selected**: `fetchVersions` forced the highest-numbered version (v60, Telecom) even when Hotel was selected. It now keeps the current selection.
+* **Evolve saved the wrong text**: a stored analysis report saved the old prompt plus the analyzer's summary sentence. The report now keeps the rewritten prompt, and Evolve is disabled for reports that have none.
+* **Invented bookings**: the live model had no booking data, so it claimed lookups and left `[payment deadline date]` blanks. Fixed by persona records and harness rules above.
+
+### Notes
+* `render.yaml` and `docker-compose.yml` still default `OPENAI_MODEL` to `gemini-2.5-flash`, which Google no longer serves to new users (HTTP 404). Set `OPENAI_MODEL` (for example `gemini-3.5-flash`) on the host.
+* The frontend `VITE_API_BASE_URL` must end in `/api/v1` and match the real backend host name (Render may add a suffix such as `-h2x6`). It is only read at build time, so redeploy the frontend after changing it.
+* Free LLM tiers are tightly limited (a Gemini free key returned HTTP 429 after 20 requests per model per day). When the limit is hit the app falls back to scripted replies and the badge says so.
+* The dashboard's per-domain scores and latencies, and the batch-regression button, are still fixed sample values.
+
+---
+
 ## [1.5.0] - 2026-11-09
 
 ### Added
