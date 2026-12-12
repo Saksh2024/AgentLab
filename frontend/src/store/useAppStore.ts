@@ -15,6 +15,7 @@ import {
   DOMAINS_CONFIG,
   detectDomainFromPrompt,
   getDomainCustomerProfiles,
+  getScenarioContext,
 } from '../services/mockDb';
 import { API_BASE, apiFetch } from '../config';
 
@@ -210,7 +211,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       body: JSON.stringify({
         system_prompt: systemPrompt,
         history: [],
-        latest_message: "greeting"
+        latest_message: "greeting",
+        scenario_context: getScenarioContext(testCaseId, get().testCases.find(tc => tc.id === testCaseId))
       })
     })
     .then(res => {
@@ -338,7 +340,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       body: JSON.stringify({
         system_prompt: systemPrompt,
         history: history,
-        latest_message: text
+        latest_message: text,
+        scenario_context: getScenarioContext(
+          activeConversation.testCaseId,
+          get().testCases.find(tc => tc.id === activeConversation.testCaseId),
+        )
       })
     })
     .then(res => {

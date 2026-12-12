@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import List, Literal
+from typing import List, Literal, Optional
 
 class Message(BaseModel):
     role: str = Field(..., description="The role of the message sender, e.g., 'user', 'assistant', 'system'")
@@ -9,6 +9,12 @@ class ChatSimulationRequest(BaseModel):
     system_prompt: str = Field(..., description="The compiled system guidelines")
     history: List[Message] = Field(default_factory=list, description="Previous conversation turns")
     latest_message: str = Field(..., description="The new user message to process")
+    scenario_context: Optional[str] = Field(
+        default=None,
+        max_length=4000,
+        description="Optional fake account record for the selected test persona (bookings, flights, cards...). "
+                    "The model may only state account facts that appear here.",
+    )
 
 class ChatSimulationResponse(BaseModel):
     response: str = Field(..., description="The generated assistant reply")
