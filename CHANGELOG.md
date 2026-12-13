@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.6.6] - 2026-12-14
+
+Documentation and housekeeping after pull request #12. No application code changed.
+
+### Added
+* **`ARCHITECTURE.md`**: components, middleware order, the two request flows (a simulator turn; analyze, generate, apply), the `prompt_versions` data model, the model fallback ladder, the dashboard run-record pipeline, security limits, deployment shapes, CI jobs and design decisions. The diagrams are Mermaid, which GitHub renders from the Markdown.
+
+### Changed
+* **README**: new Architecture section (system diagram and four design points) and a documentation index in the layout list.
+* **KNOWLEDGE_BASE**: the Technical Architecture section now points to `ARCHITECTURE.md`, notes the nginx and Render shapes, and its diagram labels say Groq and the offline engine.
+* **`.gitignore`**: loose images in the repo root (`/*.jpg`, `/*.jpeg`, `/*.png`) are ignored so stray screenshots are never committed (pull request #8). Assets under `frontend/` are unaffected.
+
+### Operations (done outside git)
+* API keys were rotated as a precaution, and the key documents were moved out of the project folder. They were never tracked: `*.docx` is git-ignored and the files do not appear in the history.
+* The old Render backend (`agentlab-backend`, still on the retired Gemini model) was suspended and then deleted. Only the Blueprint-managed `agentlab-backend-h2x6` remains, so a merge now deploys one backend and one frontend.
+* The Word interview guides (not tracked, `*.docx` is ignored) were rebuilt to describe v1.6.5: the safer agent, the three-step analyzer, per-use-case versions and the computed dashboard. The plain-language guide was rewritten at a high-school reading level (shorter, no source tags, plain diagrams); the technical guide keeps the sources.
+
+### Notes
+* Entries 1.6.1 to 1.6.4 are dated 2026-12-14, but `git log` dates their commits 2026-12-13 (India time, +0530). Quote the git dates.
+* The frontend has no test runner. The checks for the transcript reader, the sample transcripts and the dashboard maths were run as scratch scripts outside the repo, so CI does not run them. Turning them into Vitest tests is item 4 in `ARCHITECTURE.md`, section 10.
+* Dashboard figures tagged *Placeholder* are illustrative and were never measured. Do not quote them as results.
+
+---
+
 ## [1.6.5] - 2026-12-14
 
 ### Fixed

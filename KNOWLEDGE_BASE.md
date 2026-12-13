@@ -23,15 +23,17 @@
                    Structured Outputs     │                      │ SQL Storage
                                           ▼                      ▼
                                ┌──────────────────┐    ┌──────────────────┐
-                               │   OpenAI API /   │    │    SQLite DB     │
-                               │ Heuristic Engine │    │  (agentlab.db)   │
+                               │  LLM API (Groq)  │    │    SQLite DB     │
+                               │ Offline engine   │    │  (agentlab.db)   │
                                └──────────────────┘    └──────────────────┘
 ```
+
+This is the local-development shape. In Docker an nginx layer sits between the browser and the backend (it serves the built site, proxies `/api/` and injects the optional API key); on Render the static site calls the backend directly. **Components, request flows (simulator turn; analyze, generate, apply), the data model, the model fallback ladder, the dashboard pipeline, security and deployment are described, with diagrams, in [ARCHITECTURE.md](ARCHITECTURE.md).**
 
 ### Frontend Stack
 * **Framework**: React 19 + TypeScript + Vite 8
 * **Styling**: Tailwind CSS v4 + Lucide Icons
-* **State Management**: Zustand (`useAppStore`)
+* **State Management**: Zustand (`useAppStore`); conversations and analyses live in memory only
 * **Routing**: React Router DOM (`/`, `/studio`, `/simulator`, `/analyzer`, `/evolution`)
 * **Form Handling**: React Hook Form
 
