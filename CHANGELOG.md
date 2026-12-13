@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.6.4] - 2026-12-14
+
+### Fixed
+* **Custom Sandbox sample transcript ignored the use case**: choosing Hotel loaded the hotel prompt but still showed the airline conversation. Each use case now has its own example transcript (`sampleTranscripts.ts`, each with a realistic flaw), swapped in when the use case changes. Once you type, import or clear the transcript it is left alone, and a **Load sample** button brings the example back.
+
+---
+
 ## [1.6.3] - 2026-12-14
 
 Analyzer flow reworked: ask first, generate on request, save once, and keep each use case's prompts separate. This replaces the 1.6.2 mechanism that reverted the rewrite in code.
