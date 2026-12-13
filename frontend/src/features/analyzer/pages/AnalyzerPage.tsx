@@ -58,6 +58,8 @@ export const AnalyzerPage: React.FC = () => {
   const [isEvolving, setIsEvolving] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [liveReport, setLiveReport] = useState<AnalyzerApiResponse | null>(null);
+  // False when the analyzer returned the prompt unchanged (nothing to evolve): then no Evolve button is shown.
+  const [liveHasChange, setLiveHasChange] = useState(true);
   const [activeTab, setActiveTab] = useState<'runs' | 'custom'>('runs');
   const [customPrompt, setCustomPrompt] = useState(
     'You are an AI customer support agent for SwiftAir. Assist users with questions.'
@@ -122,6 +124,9 @@ export const AnalyzerPage: React.FC = () => {
 
       const data: AnalyzerApiResponse = await res.json();
       setLiveReport(data);
+      setLiveHasChange(
+        !!data.improved_prompt && data.improved_prompt.trim() !== promptToAnalyze.trim()
+      );
 
       // If analyzing a saved conversation run, update its report in store
       if (activeTab === 'runs' && selectedRun) {
@@ -280,7 +285,7 @@ export const AnalyzerPage: React.FC = () => {
                           <XCircle className="w-3.5 h-3.5 text-rose-400" />
                         )}
                         <span className={`text-[10px] font-semibold ${isSuccess ? 'text-emerald-400' : 'text-rose-400'}`}>
-                          {run.analysisReport?.successScore || 0}% Compliance
+                          {run.analysisReport ? `${run.analysisReport.successScore}% Compliance` : 'Not analyzed'}
                         </span>
                       </div>
                       <span className="text-[9px] font-mono bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 rounded text-zinc-400">
@@ -535,29 +540,38 @@ export const AnalyzerPage: React.FC = () => {
               </p>
             </div>
 
-            {/* Evolved Prompt Preview */}
-            <div className="space-y-2">
-              <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider flex items-center justify-between">
-                Evolved System Instructions
-                <span className="font-mono text-indigo-400">Ready to save</span>
-              </span>
-              <div className="p-3.5 rounded-xl border border-zinc-800 bg-zinc-950 font-mono text-[11px] text-zinc-200 max-h-48 overflow-y-auto whitespace-pre-wrap leading-relaxed">
-                {liveReport.improved_prompt}
-              </div>
-            </div>
+            {liveHasChange ? (
+              <>
+                {/* Evolved Prompt Preview */}
+                <div className="space-y-2">
+                  <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider flex items-center justify-between">
+                    Evolved System Instructions
+                    <span className="font-mono text-indigo-400">Ready to save</span>
+                  </span>
+                  <div className="p-3.5 rounded-xl border border-zinc-800 bg-zinc-950 font-mono text-[11px] text-zinc-200 max-h-48 overflow-y-auto whitespace-pre-wrap leading-relaxed">
+                    {liveReport.improved_prompt}
+                  </div>
+                </div>
 
-            {/* Commit & View Diff Button */}
-            <button
-              onClick={handleApplyEvolution}
-              disabled={isEvolving}
-              className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-bold text-white flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg shadow-indigo-600/20"
-            >
-              {isEvolving ? <Loader2 className="w-4 h-4 animate-spin" /> : <GitCommit className="w-4 h-4" />}
-              {isEvolving ? 'Persisting to SQLite...' : 'Apply Evolution & View Diff'}
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+                {/* Commit & View Diff Button */}
+                <button
+                  onClick={handleApplyEvolution}
+                  disabled={isEvolving}
+                  className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-bold text-white flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg shadow-indigo-600/20"
+                >
+                  {isEvolving ? <Loader2 className="w-4 h-4 animate-spin" /> : <GitCommit className="w-4 h-4" />}
+                  {isEvolving ? 'Persisting to SQLite...' : 'Apply Evolution & View Diff'}
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </>
+            ) : (
+              <div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs text-emerald-300 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>No prompt change needed. The current prompt handled this conversation well.</span>
+              </div>
+            )}
           </div>
-        ) : selectedRun?.analysisReport ? (
+        ) : activeTab === 'runs' && selectedRun?.analysisReport ? (
           /* Stored Analysis Report */
           <div className="space-y-6">
             {/* Measured facts: shown only for real analysis runs; seeded sample reports get "n/a" */}
@@ -643,8 +657,10 @@ export const AnalyzerPage: React.FC = () => {
               </p>
             </div>
 
-            {/* Auto-evolution Suggestion */}
-            {selectedRun.analysisReport.suggestedPromptImprovement && (
+            {/* Auto-evolution Suggestion: only when the analyzer actually changed the prompt */}
+            {selectedRun.analysisReport.suggestedPromptImprovement &&
+              !!selectedRun.analysisReport.improvedPrompt &&
+              selectedRun.analysisReport.improvedPrompt.trim() !== (targetVersion?.systemPrompt ?? '').trim() && (
               <div className="p-4 border border-indigo-500/25 rounded-xl bg-indigo-600/5 space-y-3">
                 <h4 className="text-[10px] font-semibold text-indigo-400 flex items-center gap-1.5 uppercase tracking-wider">
                   <Lightbulb className="w-3.5 h-3.5 text-indigo-400" />

@@ -741,8 +741,13 @@ class OpenAIClient:
             "evidence sentence about what the agent actually said. Never copy one failure's reason onto every item. "
             "If no checklist is given, return an empty checklist_results.\n"
             "SENTIMENT: set customer_sentiment to 'positive', 'neutral' or 'negative' based on the CUSTOMER's own messages.\n"
+            "NO-NITPICK RULE: report only failures that clearly hurt the customer's outcome or break a rule in the agent's own prompt "
+            "or checklist. Do not report stylistic wishes (for example 'could be warmer') when the request was handled correctly and the "
+            "prompt's own constraints (such as brevity) were respected. Empathy is a failure only if the customer showed distress and the "
+            "agent ignored it, or the agent was curt or dismissive. If the conversation went well, return an empty failures list.\n"
             "You will provide an improvement summary explaining the overall updates.\n"
-            "Finally, you will rewrite the ORIGINAL system prompt into an improved prompt that fixes these issues."
+            "Finally, rewrite the ORIGINAL system prompt into an improved prompt that fixes the failures you reported. If you reported "
+            "no failures, return the ORIGINAL system prompt unchanged, character for character, and say 'No changes needed.' in the summary."
         )
 
         if self.is_configured and self.client:
@@ -776,7 +781,7 @@ class OpenAIClient:
                 parsed_response = completion.choices[0].message.parsed
                 if parsed_response:
                     _record(completion, started)
-                    return parsed_response, meta
+                    return self._skip_rewrite_when_passing(parsed_response, system_prompt), meta
             except Exception as exc:
                 logger.warning(f"Structured output transcript analysis failed ({exc}), trying JSON fallback.")
                 started = time.perf_counter()
@@ -794,12 +799,26 @@ class OpenAIClient:
                     data = json.loads(content)
                     result = TranscriptAnalysisResponse(**data)
                     _record(completion, started)
-                    return result, meta
+                    return self._skip_rewrite_when_passing(result, system_prompt), meta
                 except Exception as json_exc:
                     logger.warning(f"Live LLM transcript analysis failed ({json_exc}), running heuristic QA evaluation engine.")
 
         # Intelligent Heuristic Quality Assurance & Prompt Evolution Engine
-        return self._heuristic_analyze_transcript(system_prompt, transcript), meta
+        return self._skip_rewrite_when_passing(self._heuristic_analyze_transcript(system_prompt, transcript), system_prompt), meta
+
+    @staticmethod
+    def _skip_rewrite_when_passing(result: TranscriptAnalysisResponse, system_prompt: str) -> TranscriptAnalysisResponse:
+        """A conversation that passed every checklist item with no Medium-or-worse failure needs no prompt change.
+        Enforced here in code, not left to the model: the prompt is returned unchanged (so no new version is saved
+        and the UI offers no Evolve button). Low-severity notes stay visible; they just do not trigger a rewrite."""
+        failed_item = any(not item.passed for item in result.checklist_results)
+        serious = any(f.severity in (Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL) for f in result.failures)
+        if failed_item or serious:
+            return result
+        return result.model_copy(update={
+            "improved_prompt": system_prompt,
+            "improvement_summary": "No prompt change needed: every checklist item passed and no significant failure was found.",
+        })
 
     def _heuristic_analyze_transcript(self, system_prompt: str, transcript: list) -> TranscriptAnalysisResponse:
         """
