@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.6.2] - 2026-12-14
+
+### Fixed
+* **Analyzer always "improved" the prompt**, even when every checklist item passed (a Low "lacks empathy" note was enough to offer Evolve, and the backend silently saved a new prompt version on every such run). Now, when every checklist item passes and no failure is Medium or worse, the prompt is returned unchanged, no version is saved, and the page says "No prompt change needed" instead of showing Evolve (`_skip_rewrite_when_passing`, enforced in code). The model is also told not to report stylistic nitpicks (NO-NITPICK RULE). Low-severity notes are still shown.
+* **Custom Sandbox tab showed a saved run's old report** until you analysed something; it now shows an empty state.
+* Saved runs that were never analysed showed a green "0% Compliance"; they now say "Not analyzed".
+
+---
+
 ## [1.6.1] - 2026-12-14
 
 Fixes from the first live test of v1.6.0 on Render (Groq `openai/gpt-oss-120b`).
