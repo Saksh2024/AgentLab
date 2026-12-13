@@ -22,7 +22,8 @@ class SimulatorService:
             )
 
             logger.info(f"Successfully generated simulator response (mode={mode}).")
-            return ChatSimulationResponse(response=response_text, mode=mode)
+            model_name = getattr(client, "model", None) if mode != "offline" else None
+            return ChatSimulationResponse(response=response_text, mode=mode, model=model_name)
             
         except Exception as exc:
             logger.error(f"Failed to generate simulation response: {str(exc)}")

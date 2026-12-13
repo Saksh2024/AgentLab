@@ -9,8 +9,9 @@ class Settings(BaseSettings):
     )
 
     OPENAI_API_KEY: Optional[str] = None
-    OPENAI_BASE_URL: Optional[str] = None
-    OPENAI_MODEL: str = "gemini-3.5-flash"
+    # Defaults target Groq (OpenAI-compatible). Both are a pair: override them together for another provider.
+    OPENAI_BASE_URL: Optional[str] = "https://api.groq.com/openai/v1"
+    OPENAI_MODEL: str = "openai/gpt-oss-120b"
     API_V1_STR: str = "/api/v1"
     PROJECT_NAME: str = "AI Voice Agent Studio API"
     DATABASE_PATH: Optional[str] = None
@@ -21,7 +22,7 @@ class Settings(BaseSettings):
     RATE_LIMIT_PER_MINUTE: int = 60
     # Honour X-Forwarded-For for client IPs (enable only behind a trusted proxy).
     TRUST_PROXY_HEADERS: bool = False
-    # Upper bound for one simulator reply. Thinking models (e.g. Gemini 3.x Flash) spend part of this
+    # Upper bound for one simulator reply. Thinking models (e.g. gpt-oss, Gemini 3.x Flash) spend part of this
     # budget on hidden reasoning, so a small cap (the old 250) cuts the visible reply off mid-sentence.
     # It is only a ceiling: normal replies stop on their own after a few dozen tokens.
     SIMULATOR_MAX_TOKENS: int = 1024

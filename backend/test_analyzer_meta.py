@@ -87,6 +87,15 @@ def test_instruction_tells_the_model_how_to_treat_missing_data():
     assert "Missing account data" in system and "cannot see that information" in system
 
 
+def test_instruction_flags_disclosure_before_identity_verification():
+    client = _live_client(parse_result=_analysis())
+    _analyze(client)
+    system = client.client.beta.chat.completions.parse.call_args.kwargs["messages"][0]["content"]
+    assert "Unverified disclosure" in system
+    assert "BEFORE that point is a failure" in system
+    assert "addresses the caller by name" in system
+
+
 def test_json_fallback_still_counts_as_live():
     client = _live_client(parse_error=RuntimeError("schema not supported"), create_result=_analysis())
     result = _analyze(client)

@@ -45,6 +45,7 @@ export const SimulatorPage: React.FC = () => {
     isSimulating,
     isAgentTyping,
     simulatorMode,
+    simulatorModel,
     setActiveVersionId,
     setActiveTestCaseId,
     startSimulation,
@@ -53,7 +54,6 @@ export const SimulatorPage: React.FC = () => {
     addConversation
   } = useAppStore();
 
-  const [selectedModel, setSelectedModel] = useState('gemini-3.5-flash');
   const [inputText, setInputText] = useState('');
   
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -146,15 +146,18 @@ export const SimulatorPage: React.FC = () => {
               <Settings className="w-3 h-3 text-zinc-500" />
               Target Model Provider
             </label>
-            <select 
-              value={selectedModel}
-              onChange={(e) => setSelectedModel(e.target.value)}
-              className="w-full text-xs px-3 py-2 bg-zinc-950 rounded border border-zinc-800 focus:outline-none focus:border-zinc-700 text-zinc-300 font-mono cursor-pointer"
+            {/* Read-only: the backend picks the model (OPENAI_MODEL); the old dropdown was never sent anywhere. */}
+            <div
+              className="w-full text-xs px-3 py-2 bg-zinc-950 rounded border border-zinc-800 text-zinc-300 font-mono break-all"
+              title="Set on the backend by the OPENAI_MODEL environment variable"
             >
-              <option value="gemini-3.5-flash">Gemini 3.5 Flash (Google Free)</option>
-              <option value="gemini-3.6-flash">Gemini 3.6 Flash (Google Free)</option>
-              <option value="gemini-2.5-pro">Gemini 2.5 Pro (Google Free)</option>
-            </select>
+              {simulatorModel
+                ? simulatorModel
+                : simulatorMode === 'offline'
+                  ? 'None (offline scripted replies)'
+                  : 'Shown after the first reply'}
+            </div>
+            <p className="text-[10px] text-zinc-600">Chosen by the backend, not switchable here.</p>
           </div>
 
           {/* Prompt Version selector */}

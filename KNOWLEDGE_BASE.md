@@ -38,7 +38,7 @@
 ### Backend Stack
 * **Framework**: FastAPI + Uvicorn (`http://localhost:8000`)
 * **Database**: SQLite (`agentlab.db`) through Python's built-in `sqlite3` (one table, `prompt_versions`)
-* **LLM Integration**: `AsyncOpenAI` client pointed at any OpenAI-compatible endpoint through `OPENAI_BASE_URL` / `OPENAI_MODEL` (Google Gemini in the deployed setup). Structured Outputs parsing, with a JSON-mode retry.
+* **LLM Integration**: `AsyncOpenAI` client pointed at any OpenAI-compatible endpoint through `OPENAI_BASE_URL` / `OPENAI_MODEL` (Groq `openai/gpt-oss-120b` in the deployed setup). Structured Outputs parsing, with a JSON-mode retry.
 * **Offline Fallback Engine**: Deep domain-specific heuristic compiler and dialogue simulator operating when `OPENAI_API_KEY` is absent, or when a live call fails. Every simulator reply says which path produced it (`mode`: `live`, `offline` or `fallback`).
 
 ---
@@ -91,8 +91,8 @@
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `OPENAI_API_KEY` | unset | Key for the LLM provider. Unset or `offline` means offline rule engine only. |
-| `OPENAI_BASE_URL` | provider default | Address of an OpenAI-compatible API (for example Gemini's or Groq's). |
-| `OPENAI_MODEL` | `gemini-3.5-flash` | Model name. Check that your provider still serves it: a retired model returns HTTP 404 and the app silently falls back to the offline rules. |
+| `OPENAI_BASE_URL` | `https://api.groq.com/openai/v1` | Address of an OpenAI-compatible API. Change it together with `OPENAI_MODEL` to use another provider (for example Gemini). |
+| `OPENAI_MODEL` | `openai/gpt-oss-120b` | Model name. Check that your provider still serves it: a retired model returns HTTP 404 and the app silently falls back to the offline rules. |
 | `SIMULATOR_MAX_TOKENS` | `1024` | Ceiling for one simulator reply. Thinking models spend part of it on hidden reasoning, so a small cap cuts replies off mid-sentence. |
 | `LLM_REASONING_EFFORT` | unset | Optional (`low`, ...). Sent as `reasoning_effort` to providers that support it. |
 

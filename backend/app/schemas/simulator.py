@@ -23,3 +23,7 @@ class ChatSimulationResponse(BaseModel):
         description="live = answered by the LLM; offline = no API key configured (scripted replies); "
                     "fallback = LLM call failed so a scripted reply was used",
     )
+    model: Optional[str] = Field(
+        default=None,
+        description="The model the backend is configured to call (OPENAI_MODEL); null when running offline",
+    )
