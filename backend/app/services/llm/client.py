@@ -29,7 +29,7 @@ class OpenAIClient:
         raw_key = api_key if api_key is not None else settings.OPENAI_API_KEY
         self.api_key = raw_key.strip() if isinstance(raw_key, str) else raw_key
         self.base_url = (base_url or settings.OPENAI_BASE_URL or "").strip() or None
-        self.model = (settings.OPENAI_MODEL or "").strip() or "gemini-3.5-flash"
+        self.model = (settings.OPENAI_MODEL or "").strip() or "openai/gpt-oss-120b"
         
         # If key is missing or default placeholder, mark as unconfigured
         if not self.api_key or self.api_key in ("your_openai_api_key_here", "sk-...", "", "offline"):
@@ -719,14 +719,22 @@ class OpenAIClient:
             "You will identify any failures and categorize them strictly into the provided categories: "
             "['Ignored customer statement', 'Hallucination', 'Poor empathy', 'Wrong language', "
             "'Repeated response', 'Conversation dead end', 'Missed objective', 'Poor escalation', "
-            "'Incorrect information', 'Overly verbose', 'Missing account data', 'Other'].\n"
+            "'Incorrect information', 'Overly verbose', 'Missing account data', 'Unverified disclosure', 'Other'].\n"
             "You will assign a severity ('Low', 'Medium', 'High', 'Critical') to each failure, explain the reason, "
             "and provide an actionable suggested fix.\n"
-            "MISSING DATA RULE: if a failure happens because the agent had no account, booking, medical, banking or flight data "
-            "(it left a bracketed placeholder such as [date], stated specific details nobody gave it, or claimed to have looked "
-            "something up), use the category 'Missing account data' and say in the suggested fix that the application must supply "
-            "that data. Do NOT write prompt rules that assume data the agent cannot access; instead tell the agent to say it cannot "
-            "see that information and offer a next step.\n"
+            "IDENTITY RULE (security): the caller is anonymous until the transcript shows them supplying the identity details the "
+            "agent's own prompt requires (for example a confirmation code, or full name plus registered phone). Any agent turn that "
+            "addresses the caller by name, or confirms, lists or hints at a booking, balance, appointment, flight or other personal "
+            "record BEFORE that point is a failure: use the category 'Unverified disclosure', severity 'High' (or 'Critical' for "
+            "financial or medical data). Do this even if the agent's statements look correct, because the sandbox may have supplied "
+            "hidden records; correct data disclosed to an unverified caller is still a breach. The suggested fix must tell the agent "
+            "to use a generic greeting and to verify identity before sharing anything. Do not mark a greeting that uses a name as "
+            "'Warmly greet' passed without noting this.\n"
+            "MISSING DATA RULE: use the category 'Missing account data' only when the agent left a bracketed placeholder such as "
+            "[date], or claimed a lookup it could not have done and the transcript shows the failure. The sandbox may have given the "
+            "agent hidden records, so specific details alone are NOT evidence of missing data. In that case say in the suggested fix "
+            "that the application must supply that data. Do NOT write prompt rules that assume data the agent cannot access; instead "
+            "tell the agent to say it cannot see that information and offer a next step.\n"
             "CHECKLIST: if a CHECKLIST is given, return one checklist_results entry per item, copying the item text exactly. "
             "Set passed=false only when the transcript shows the agent violating that item. If the conversation never gave the agent "
             "a chance to meet the item, set passed=true and evidence='Not exercised in this conversation.' Otherwise give one short "

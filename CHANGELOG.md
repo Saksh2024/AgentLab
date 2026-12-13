@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.6.1] - 2026-12-14
+
+Fixes from the first live test of v1.6.0 on Render (Groq `openai/gpt-oss-120b`).
+
+### Fixed
+* **Agent assumed the caller's identity**: the harness presented the persona record as "system record for this caller" and allowed a first-name greeting, so the agent greeted "Alex Mercer" and listed bookings with no verification. The record is now framed as data returned only after verification, the caller is anonymous until verified, and the greeting names no one (`SIMULATOR_HARNESS_RULES`, `SIMULATOR_DATA_HEADER`).
+* **Analyzer missed it**: new failure category **Unverified disclosure** (13 categories now) for any turn that names the caller or reveals a record before verification. "Missing account data" is now limited to placeholders and failed lookups.
+* **Model selector did nothing**: the "Target Model Provider" dropdown was never sent to the backend. It is replaced by a read-only label showing the model the backend reports (`model` field on the simulator response).
+* **Stale provider defaults**: `config.py`, `render.yaml`, `docker-compose.yml` and both `.env.example` files now default to Groq (`https://api.groq.com/openai/v1`, `openai/gpt-oss-120b`, `LLM_REASONING_EFFORT=low`). `render.yaml` no longer points the frontend at the retired `agentlab-backend` host.
+
+---
+
 ## [1.6.0] - 2026-12-13
 
 Work after v1.5.0: making the live-LLM path honest and usable. Most items came from running the deployed app against a real model for the first time.
@@ -30,7 +42,7 @@ Work after v1.5.0: making the live-LLM path honest and usable. Most items came f
 * **Invented bookings**: the live model had no booking data, so it claimed lookups and left `[payment deadline date]` blanks. Fixed by persona records and harness rules above.
 
 ### Notes
-* `render.yaml` and `docker-compose.yml` still default `OPENAI_MODEL` to `gemini-2.5-flash`, which Google no longer serves to new users (HTTP 404). Set `OPENAI_MODEL` (for example `gemini-3.5-flash`) on the host.
+* (Resolved in 1.6.1) `render.yaml` and `docker-compose.yml` defaulted `OPENAI_MODEL` to `gemini-2.5-flash`, which Google no longer serves to new users (HTTP 404).
 * The frontend `VITE_API_BASE_URL` must end in `/api/v1` and match the real backend host name (Render may add a suffix such as `-h2x6`). It is only read at build time, so redeploy the frontend after changing it.
 * Free LLM tiers are tightly limited (a Gemini free key returned HTTP 429 after 20 requests per model per day). When the limit is hit the app falls back to scripted replies and the badge says so.
 * The dashboard's per-domain scores and latencies, and the batch-regression button, are still fixed sample values.

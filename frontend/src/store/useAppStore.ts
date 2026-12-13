@@ -40,6 +40,8 @@ interface AppState {
   // Where the latest simulator reply came from (see ChatSimulationResponse.mode on the backend).
   // 'unreachable' = the API call itself failed and a static client-side reply was shown.
   simulatorMode: SimulatorMode;
+  /** Model name reported by the backend on the last simulator reply (null until one arrives, or offline). */
+  simulatorModel: string | null;
 
   // Actions
   selectDomain: (domainId: string) => void;
@@ -81,7 +83,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   isSimulating: false,
   isAgentTyping: false,
   simulatorMode: 'unknown',
-  
+  simulatorModel: null,
+
   selectDomain: (domainId: string) => {
     const domain = DOMAINS_CONFIG.find(d => d.id === domainId);
     if (!domain) {
@@ -219,8 +222,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!res.ok) throw new Error('API failed');
       return res.json();
     })
-    .then((data: { response: string; mode?: SimulatorMode }) => {
-      set({ simulatorMode: data.mode ?? 'unknown' });
+    .then((data: { response: string; mode?: SimulatorMode; model?: string | null }) => {
+      set({ simulatorMode: data.mode ?? 'unknown', simulatorModel: data.model ?? null });
       const agentMsg: Message = {
         id: `msg_agent_init_${Date.now()}`,
         sender: 'agent',
@@ -351,8 +354,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!res.ok) throw new Error(`HTTP error ${res.status}`);
       return res.json();
     })
-    .then((data: { response: string; mode?: SimulatorMode }) => {
-      set({ simulatorMode: data.mode ?? 'unknown' });
+    .then((data: { response: string; mode?: SimulatorMode; model?: string | null }) => {
+      set({ simulatorMode: data.mode ?? 'unknown', simulatorModel: data.model ?? null });
       const agentMsg: Message = {
         id: `msg_agent_${Date.now()}`,
         sender: 'agent',

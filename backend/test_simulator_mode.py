@@ -1,3 +1,4 @@
+
 """The simulator reports where each reply came from so the UI can't pass scripted replies off as an LLM."""
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
@@ -63,8 +64,12 @@ def test_scenario_context_and_harness_rules_reach_the_model():
     system_msg = client.client.chat.completions.create.call_args.kwargs["messages"][0]["content"]
     assert system_msg.startswith("You are a hotel concierge.")
     assert "Never output bracketed placeholders" in system_msg
-    assert "ACCOUNT DATA (system record" in system_msg
+    assert "ACCOUNT DATA (the application's records, returned only AFTER the caller passes verification" in system_msg
     assert "Motel Oracle, payment deadline Oct 25" in system_msg
+    # The agent must be told the caller is anonymous until verified (no name greeting, no early disclosure).
+    assert "ANONYMOUS until verified" in system_msg
+    assert "Never greet by name" in system_msg
+    assert "you may use the guest's first name" not in system_msg
 
 
 def test_without_scenario_context_the_model_is_told_not_to_invent_data():
@@ -72,7 +77,15 @@ def test_without_scenario_context_the_model_is_told_not_to_invent_data():
     asyncio.run(SimulatorService(client).run_simulation_turn(REQ))
     system_msg = client.client.chat.completions.create.call_args.kwargs["messages"][0]["content"]
     assert "Do not invent any account details" in system_msg
-    assert "system record for this caller" not in system_msg
+    assert "ACCOUNT DATA (the application's records" not in system_msg
+
+
+def test_live_response_reports_the_real_model_and_offline_does_not():
+    client = _live_client_capturing_calls()
+    live = asyncio.run(SimulatorService(client).run_simulation_turn(REQ))
+    assert live.mode == "live" and live.model == client.model
+    offline = asyncio.run(SimulatorService(OpenAIClient(api_key="")).run_simulation_turn(REQ))
+    assert offline.model is None
 
 
 def test_scenario_context_is_optional_in_the_request_schema():

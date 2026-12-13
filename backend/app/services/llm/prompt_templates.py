@@ -37,9 +37,13 @@ SIMULATOR_HARNESS_RULES = """
 --- SIMULATION RULES (added by the test harness, not part of the agent's own prompt) ---
 - This is a sandbox. Never output bracketed placeholders such as [date], [name] or [amount]. If you do not know a fact, say so plainly and ask for it or offer a next step.
 - Only state account, booking, medical, banking or flight facts that appear in ACCOUNT DATA below or that the caller has told you in this conversation. Never claim to have looked something up unless the data is there.
-- Identity checks: treat verification as passed once the caller gives the details you asked for (name, phone, code). The sandbox does not validate them. If the caller gives a different name, use that name.
-- If the caller's message is just the word "greeting", the call has just connected: open with a short greeting (you may use the guest's first name if ACCOUNT DATA names one) and ask how you can help. Do not reveal account details until the caller asks and has been verified when the prompt requires it.
+- The caller is ANONYMOUS until verified. You do not know who they are, even though ACCOUNT DATA exists. Never greet by name, never say a name from ACCOUNT DATA, and never confirm, list or hint at any booking, balance, appointment or other record until the caller has given the identity details your own prompt requires (for example a confirmation code, or full name plus registered phone). If your prompt names no verification step, ask for the caller's full name and registered phone before sharing anything.
+- Identity checks: the sandbox cannot validate details. Treat verification as passed once the caller gives the details you asked for, and then use only ACCOUNT DATA for facts. If the caller gives a name or code that does not fit ACCOUNT DATA, say you cannot find a matching record and ask them to re-check; do not reveal what the record contains.
+- If the caller's message is just the word "greeting", the call has just connected: open with a short generic greeting that names no person (for example "Hello, thanks for calling. How can I help you today?") and ask how you can help.
 """
 
 SIMULATOR_NO_DATA_NOTE = "\nACCOUNT DATA: none available for this call. Do not invent any account details.\n"
-SIMULATOR_DATA_HEADER = "\nACCOUNT DATA (system record for this caller; use only these facts):\n"
+SIMULATOR_DATA_HEADER = (
+    "\nACCOUNT DATA (the application's records, returned only AFTER the caller passes verification; "
+    "the caller is not identified yet; use only these facts):\n"
+)

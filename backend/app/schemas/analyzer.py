@@ -14,6 +14,7 @@ class FailureCategory(str, Enum):
     INCORRECT_INFORMATION = "Incorrect information"
     OVERLY_VERBOSE = "Overly verbose"
     MISSING_DATA = "Missing account data"
+    UNVERIFIED_DISCLOSURE = "Unverified disclosure"
     OTHER = "Other"
 
 class Severity(str, Enum):

@@ -13,9 +13,12 @@ services:
       - key: OPENAI_API_KEY
         sync: false
       - key: OPENAI_BASE_URL
-        value: https://generativelanguage.googleapis.com/v1beta/openai/
+        value: https://api.groq.com/openai/v1
       - key: OPENAI_MODEL
-        value: gemini-2.5-flash
+        value: openai/gpt-oss-120b
+      # gpt-oss spends tokens on hidden reasoning; "low" keeps replies fast and inside the token cap
+      - key: LLM_REASONING_EFFORT
+        value: low
       - key: PROJECT_NAME
         value: AI Voice Agent Studio API
       - key: API_V1_STR
@@ -42,5 +45,5 @@ services:
         destination: /index.html
     envVars:
       - key: VITE_API_BASE_URL
-        value: https://agentlab-backend.onrender.com/api/v1
+        value: https://agentlab-backend-h2x6.onrender.com/api/v1
 
