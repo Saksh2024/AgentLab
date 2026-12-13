@@ -34,3 +34,8 @@ Thumbs.db
 *.sln
 *.sw?
 *.docx
+
+# Loose images dropped in the repo root (e.g. LinkedIn post graphics); frontend assets are unaffected
+/*.jpg
+/*.jpeg
+/*.png
