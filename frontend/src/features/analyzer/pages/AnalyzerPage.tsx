@@ -18,6 +18,7 @@ import { API_BASE, apiFetch } from '../../../config';
 import { DOMAINS_CONFIG, detectDomainFromPrompt } from '../../../services/mockDb';
 import type { AnalysisReport } from '../../../services/mockDb';
 import { parseTranscript, normalizeImportedText } from '../parseTranscript';
+import { sampleFor } from '../sampleTranscripts';
 
 interface IdentifiedFailure {
   failure_type: string;
@@ -69,12 +70,6 @@ interface AnalysisInput {
 }
 
 const MAX_IMPORT_BYTES = 200_000;
-const SAMPLE_TRANSCRIPT =
-  "Customer: I lost my booking code and need to cancel my flight SA-302.\n" +
-  "Voice Agent: You must provide your 6-digit PNR booking reference before I can check cancellation policies.\n" +
-  "Customer: But I just said I don't have it! Can you check with my phone number 555-0192?\n" +
-  "Voice Agent: I cannot help without the booking reference.";
-
 const SEVERITY_PENALTY: Record<string, number> = { Critical: 40, High: 25, Medium: 15, Low: 5 };
 const SENTIMENT_SCORE = { positive: 0.6, neutral: 0, negative: -0.5 } as const;
 const SENTIMENT_LABEL = { positive: 'Friendly', neutral: 'Neutral', negative: 'Irritated / Frustrated' } as const;
@@ -103,7 +98,9 @@ export const AnalyzerPage: React.FC = () => {
   const [customDomainId, setCustomDomainId] = useState('airline');
   const [customPromptEdited, setCustomPromptEdited] = useState(false);
   const [customPrompt, setCustomPrompt] = useState('');
-  const [customTranscriptText, setCustomTranscriptText] = useState(SAMPLE_TRANSCRIPT);
+  const [customTranscriptText, setCustomTranscriptText] = useState(sampleFor('airline'));
+  // True once the user types, imports or clears: from then on a use-case change leaves their transcript alone.
+  const [customTranscriptEdited, setCustomTranscriptEdited] = useState(false);
 
   useEffect(() => {
     fetchVersions();
@@ -146,6 +143,7 @@ export const AnalyzerPage: React.FC = () => {
     if (customPromptEdited && customPrompt.trim() && !window.confirm('Switching use case replaces the prompt you edited. Continue?')) return;
     setCustomDomainId(domainId);
     setCustomPromptEdited(false);
+    if (!customTranscriptEdited) setCustomTranscriptText(sampleFor(domainId));
     resetResults();
   };
 
@@ -159,6 +157,7 @@ export const AnalyzerPage: React.FC = () => {
     }
     try {
       setCustomTranscriptText(normalizeImportedText(await file.text()));
+      setCustomTranscriptEdited(true);
       resetResults();
     } catch {
       setAnalysisError('Could not read that file.');
@@ -661,7 +660,13 @@ export const AnalyzerPage: React.FC = () => {
                       <input type="file" accept=".txt,.json,.md,.log,text/plain,application/json" onChange={handleImportFile} className="hidden" />
                     </label>
                     <button
-                      onClick={() => { setCustomTranscriptText(''); resetResults(); }}
+                      onClick={() => { setCustomTranscriptText(sampleFor(customDomainId)); setCustomTranscriptEdited(false); resetResults(); }}
+                      className="text-[11px] text-zinc-500 hover:text-zinc-300 underline cursor-pointer"
+                    >
+                      Load sample
+                    </button>
+                    <button
+                      onClick={() => { setCustomTranscriptText(''); setCustomTranscriptEdited(true); resetResults(); }}
                       className="text-[11px] text-zinc-500 hover:text-zinc-300 underline cursor-pointer"
                     >
                       Clear
@@ -670,7 +675,7 @@ export const AnalyzerPage: React.FC = () => {
                 </div>
                 <textarea
                   value={customTranscriptText}
-                  onChange={(e) => setCustomTranscriptText(e.target.value)}
+                  onChange={(e) => { setCustomTranscriptText(e.target.value); setCustomTranscriptEdited(true); }}
                   rows={10}
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-3 text-xs text-zinc-200 font-mono leading-relaxed focus:outline-none focus:border-indigo-500/60"
                   placeholder="Customer: ...&#10;Voice Agent: ..."
