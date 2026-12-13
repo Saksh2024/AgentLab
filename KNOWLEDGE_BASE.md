@@ -46,9 +46,17 @@
 ## Core Feature Modules
 
 ### 1. Dashboard (`/`)
-* **Metrics Overview**: Real-time KPI cards displaying total active prompt versions, simulation runs, transcript failure counts, and average success scores.
-* **Prompt Version Timeline**: Displays active prompt instruction releases, gain percentages, and line modification counts.
-* **Transcript Failure Breakdown**: Displays severity and category distribution for evaluated conversations.
+Every figure is computed in `frontend/src/features/dashboard/dashboardData.ts` from a list of normalized **run records** plus the real prompt versions; nothing is typed in.
+* **KPI cards**: prompt versions (from the backend), conversations run, mean analyzer score with clean/analysed count, and the most common failure type.
+* **Use Case Matrix**: per use case, the newest prompt version and the number of test personas (both real), plus mean analyzer score, mean analysis latency (live LLM analyses only) and clean/analysed count.
+* **Analyzer Score by Prompt Version**: mean score of the runs on each version, and the change versus the previous version of the same use case once both have runs.
+* **Recent Prompt Versions**: real line-level counts (added, removed, modified) against the previous version of the same use case.
+* **Failure types and recent analyses**: counted from the runs, filterable by use case.
+* **Placeholder mode**: with no analysed conversations, the page runs the same pipeline over 12 illustrative runs (`placeholderRuns.ts`). Every affected section carries a **Placeholder** tag and a banner explains it. They are never measured and never mixed with real runs: the first real analysis replaces them all.
+* **Where runs come from today**: `runsFromConversations()` reads this browser session's analysed conversations. There is no stored run history, so figures reset on reload. Built-in demo conversations carry sample reports and are ignored.
+
+#### Connecting a run store later (not implemented)
+No backend endpoint stores runs yet. The dashboard is already built against the contract a store would have to meet, the `RunRecord` interface in `dashboardData.ts`: `id`, `versionId`, optional `domainId`, `profile`, `score`, `passed`, `failures[{type, severity}]`, `mode`, measured `latencyMs`/`tokens` (null unless measured), and `timeMs`. To connect one: store a run when an analysis completes, expose them (for example `GET /api/v1/runs`), write a small adapter that returns `RunRecord[]`, and use it in `DashboardPage.tsx` in place of `runsFromConversations`. Nothing else changes; the placeholders stop appearing by themselves once real runs exist.
 
 ### 2. Prompt Studio (`/studio`)
 * **Domain Meta-Compiler**: Compiles tailored system prompts, dialogue pipelines, and domain guardrails based on use-case inputs, language, and brand tone.

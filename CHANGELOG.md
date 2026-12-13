@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.6.5] - 2026-12-14
+
+### Fixed
+* **Dashboard showed invented numbers.** The KPI cards ("1,284 runs", "16/16 passed", "96.4%", "+28.4% gain", a fixed "top failure mode"), per-use-case pass rates and latencies, the score bars (a formula, `98 - 2.8 x position`), the failure percentages, 13 made-up recent analyses and the version "score gains" were all literals. Everything is now computed in `dashboardData.ts` from normalized run records and the real prompt versions. Version change counts are real line-level diffs.
+* **Placeholder mode instead of an empty dashboard.** With no analysed conversations the page runs the same pipeline over 12 illustrative runs (`placeholderRuns.ts`; scores follow the analyzer's own formula so they never contradict themselves). Every affected section is tagged **Placeholder** and a banner explains that none of it was measured. The first real analysis replaces them all; they are never mixed with real runs.
+* **Run source is a seam**: the dashboard consumes a `RunRecord` contract. Today `runsFromConversations()` supplies it from the browser session; a future backend run store only needs an adapter that returns `RunRecord[]` (see KNOWLEDGE_BASE.md).
+* **Manual "Create New Version" form** on the Evolution page saved a version with no use case. It now has a use-case selector, and the page filters and badges versions by their saved use case, guessing from the prompt text only for older rows.
+* Simulator copy no longer says "audio sandboxing": it is text only.
+
+### Removed
+* `runBatchRegression` in the store. Nothing called it, and it fabricated pass/fail results from hardcoded test ids (this was the "batch test").
+
+### Added
+* Root `README.md`: what the app is, the loop, how to run, test and deploy it, and its limits.
+
+---
+
 ## [1.6.4] - 2026-12-14
 
 ### Fixed
@@ -81,7 +98,7 @@ Work after v1.5.0: making the live-LLM path honest and usable. Most items came f
 * (Resolved in 1.6.1) `render.yaml` and `docker-compose.yml` defaulted `OPENAI_MODEL` to `gemini-2.5-flash`, which Google no longer serves to new users (HTTP 404).
 * The frontend `VITE_API_BASE_URL` must end in `/api/v1` and match the real backend host name (Render may add a suffix such as `-h2x6`). It is only read at build time, so redeploy the frontend after changing it.
 * Free LLM tiers are tightly limited (a Gemini free key returned HTTP 429 after 20 requests per model per day). When the limit is hit the app falls back to scripted replies and the badge says so.
-* The dashboard's per-domain scores and latencies, and the batch-regression button, are still fixed sample values.
+* (Resolved in 1.6.5) The dashboard's per-domain scores and latencies, and the batch-regression code, were fixed sample values.
 
 ---
 

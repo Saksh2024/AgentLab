@@ -108,7 +108,7 @@ export const SimulatorPage: React.FC = () => {
         <div className="space-y-6">
           <div className="space-y-1">
             <h2 className="text-sm font-bold text-zinc-150 uppercase tracking-wider">Simulator Deck</h2>
-            <p className="text-[11px] text-zinc-550">Mount target prompts and customer behaviors to run live turn-based audio sandboxing.</p>
+            <p className="text-[11px] text-zinc-550">Pick a prompt version and a customer persona, then chat with the agent turn by turn. Text only: there is no speech or audio.</p>
           </div>
 
           {/* Domain / Production Use Case Dropdown */}
