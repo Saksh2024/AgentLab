@@ -1,6 +1,9 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppStore } from '../../../store/useAppStore';
+import { DOMAINS_CONFIG, detectDomainFromPrompt, getDomainCustomerProfiles, mockConversations } from '../../../services/mockDb';
+import { buildDashboardData, relativeTime, runsFromConversations } from '../dashboardData';
+import { PLACEHOLDER_RUNS } from '../placeholderRuns';
 import { 
   GitCommit,
   Play,
@@ -26,7 +29,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 
-// --- Data Models for SaaS Analytics Dashboard ---
+// --- Display models. Every number on this page is computed from app state in ../dashboardData.ts. ---
 interface PromptVersionItem {
   id: string;
   versionNumber: number;
@@ -35,26 +38,17 @@ interface PromptVersionItem {
   domainBadgeClass: string;
   timestamp: string;
   summary: string;
+  isBase: boolean;
   addedCount: number;
   removedCount: number;
   modifiedCount: number;
+  /** Mean analyzer score of this session's analyses on the version, or null. */
+  avgScore: number | null;
+  /** Text for the score change versus the previous version of the same use case. */
   scoreGain: string;
 }
 
-interface TranscriptAnalysisItem {
-  id: string;
-  domainId: string;
-  domainName: string;
-  domainBadgeClass: string;
-  customerProfile: string;
-  failureType: string | null;
-  severity: 'Low' | 'Medium' | 'High' | 'Critical' | 'None';
-  successScore: number;
-  latencyMs: number;
-  costUsd: number;
-  timestamp: string;
-}
-
+// Only how each use case looks (icon, colours) and which guardrails its prompt covers. No measured values live here.
 interface DomainHealthItem {
   id: string;
   name: string;
@@ -64,12 +58,6 @@ interface DomainHealthItem {
   badgeBg: string;
   badgeText: string;
   borderClass: string;
-  activeVersion: string;
-  versionId: string;
-  passRate: string;
-  testCount: number;
-  avgScore: number;
-  latencyMs: number;
   guardrails: string[];
 }
 
@@ -84,12 +72,6 @@ const PRODUCTION_DOMAINS: DomainHealthItem[] = [
     badgeBg: 'bg-purple-500/15 border-purple-500/30',
     badgeText: 'text-purple-300',
     borderClass: 'hover:border-purple-500/50',
-    activeVersion: 'v14',
-    versionId: 'ver_v14',
-    passRate: '100% (5/5 passed)',
-    testCount: 5,
-    avgScore: 96.4,
-    latencyMs: 440,
     guardrails: ['Book at $0 Holds', 'Free Cancellation Window', 'Pay Later Preservation', '24/7 Keyless Entry']
   },
   {
@@ -101,12 +83,6 @@ const PRODUCTION_DOMAINS: DomainHealthItem[] = [
     badgeBg: 'bg-blue-500/15 border-blue-500/30',
     badgeText: 'text-blue-300',
     borderClass: 'hover:border-blue-500/50',
-    activeVersion: 'v3',
-    versionId: 'ver_v3',
-    passRate: '100% (3/3 passed)',
-    testCount: 3,
-    avgScore: 94.8,
-    latencyMs: 510,
     guardrails: ['6-Digit PNR Lookup', 'Phone/Name Fallback', 'Rebooking Pipeline', 'Anti-Hallucination Refund']
   },
   {
@@ -118,12 +94,6 @@ const PRODUCTION_DOMAINS: DomainHealthItem[] = [
     badgeBg: 'bg-emerald-500/15 border-emerald-500/30',
     badgeText: 'text-emerald-300',
     borderClass: 'hover:border-emerald-500/50',
-    activeVersion: 'v30',
-    versionId: 'ver_v30',
-    passRate: '100% (2/2 passed)',
-    testCount: 2,
-    avgScore: 98.2,
-    latencyMs: 430,
     guardrails: ['HIPAA Confidentiality', 'Dr. Reed Orthopedic Intake', 'Insurance Verification', '911 Emergency Safeguard']
   },
   {
@@ -135,12 +105,6 @@ const PRODUCTION_DOMAINS: DomainHealthItem[] = [
     badgeBg: 'bg-amber-500/15 border-amber-500/30',
     badgeText: 'text-amber-300',
     borderClass: 'hover:border-amber-500/50',
-    activeVersion: 'v40',
-    versionId: 'ver_v40',
-    passRate: '100% (2/2 passed)',
-    testCount: 2,
-    avgScore: 95.8,
-    latencyMs: 490,
     guardrails: ['Rabies/Bordetella Verification', 'Full Groom Packages', 'Anxiety Gentle Care', '24/7 Poison Triage']
   },
   {
@@ -152,12 +116,6 @@ const PRODUCTION_DOMAINS: DomainHealthItem[] = [
     badgeBg: 'bg-indigo-500/15 border-indigo-500/30',
     badgeText: 'text-indigo-300',
     borderClass: 'hover:border-indigo-500/50',
-    activeVersion: 'v50',
-    versionId: 'ver_v50',
-    passRate: '100% (2/2 passed)',
-    testCount: 2,
-    avgScore: 97.5,
-    latencyMs: 520,
     guardrails: ['Instant Card Freeze', '$450 Dispute #FD-8942', '$25k Wire Elevation', '2FA Mobile Push']
   },
   {
@@ -169,316 +127,106 @@ const PRODUCTION_DOMAINS: DomainHealthItem[] = [
     badgeBg: 'bg-cyan-500/15 border-cyan-500/30',
     badgeText: 'text-cyan-300',
     borderClass: 'hover:border-cyan-500/50',
-    activeVersion: 'v60',
-    versionId: 'ver_v60',
-    passRate: '100% (2/2 passed)',
-    testCount: 2,
-    avgScore: 96.8,
-    latencyMs: 480,
     guardrails: ['Optical Red Light Diagnostics', '30s Power-Cycle Protocol', 'Field Tech Ticket #TC-7710', '1 Gbps Gigabit Upgrades']
   }
 ];
 
 // ─── MULTI-DOMAIN RECENT TRANSCRIPT ANALYSES ─────────────────────────────────
-const ALL_DOMAINS_RECENT_ANALYSES: TranscriptAnalysisItem[] = [
-  {
-    id: 'run_9486',
-    domainId: 'hotel',
-    domainName: 'Hotel Stay & Booking',
-    domainBadgeClass: 'bg-purple-500/10 text-purple-400 border-purple-500/20',
-    customerProfile: 'Alex Mercer (Book at $0 Hold Deadline Inquiry)',
-    failureType: null,
-    severity: 'None',
-    successScore: 95,
-    latencyMs: 440,
-    costUsd: 0.0065,
-    timestamp: '8 mins ago'
-  },
-  {
-    id: 'run_9485',
-    domainId: 'healthcare',
-    domainName: 'Healthcare & Clinical',
-    domainBadgeClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
-    customerProfile: 'Arthur Pendelton (Dr. Reed Orthopedic Intake)',
-    failureType: null,
-    severity: 'None',
-    successScore: 98,
-    latencyMs: 430,
-    costUsd: 0.0058,
-    timestamp: '19 mins ago'
-  },
-  {
-    id: 'run_9484',
-    domainId: 'banking',
-    domainName: 'Banking & Fraud',
-    domainBadgeClass: 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20',
-    customerProfile: 'Richard Vance (Unauthorized $450 Dispute & Freeze)',
-    failureType: null,
-    severity: 'None',
-    successScore: 97,
-    latencyMs: 520,
-    costUsd: 0.0072,
-    timestamp: '32 mins ago'
-  },
-  {
-    id: 'run_9483',
-    domainId: 'pet_care',
-    domainName: 'Pet Care & Vet',
-    domainBadgeClass: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
-    customerProfile: 'Barnaby (Golden Retriever Full Groom & Vaccines)',
-    failureType: null,
-    severity: 'None',
-    successScore: 96,
-    latencyMs: 490,
-    costUsd: 0.0054,
-    timestamp: '45 mins ago'
-  },
-  {
-    id: 'run_9482',
-    domainId: 'telecom',
-    domainName: 'Telecom & Router',
-    domainBadgeClass: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20',
-    customerProfile: 'Alex Mercer (FiberGateway X3 Red Optical Light)',
-    failureType: null,
-    severity: 'None',
-    successScore: 98,
-    latencyMs: 480,
-    costUsd: 0.0061,
-    timestamp: '1 hour ago'
-  },
-  {
-    id: 'run_9481',
-    domainId: 'airline',
-    domainName: 'Airlines Support',
-    domainBadgeClass: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
-    customerProfile: 'Sophia Lin (Rebooking Request NYC-102 to NYC-405)',
-    failureType: null,
-    severity: 'None',
-    successScore: 98,
-    latencyMs: 510,
-    costUsd: 0.0062,
-    timestamp: '1 hour ago'
-  },
-  {
-    id: 'run_9480',
-    domainId: 'hotel',
-    domainName: 'Hotel Stay & Booking',
-    domainBadgeClass: 'bg-purple-500/10 text-purple-400 border-purple-500/20',
-    customerProfile: 'Sophia Lin (Free Cancellation Window Confirmation)',
-    failureType: null,
-    severity: 'None',
-    successScore: 100,
-    latencyMs: 420,
-    costUsd: 0.0052,
-    timestamp: '2 hours ago'
-  },
-  {
-    id: 'run_9479',
-    domainId: 'healthcare',
-    domainName: 'Healthcare & Clinical',
-    domainBadgeClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
-    customerProfile: 'Emergency Triage (Severe Chest Pain 911 Safeguard)',
-    failureType: null,
-    severity: 'None',
-    successScore: 100,
-    latencyMs: 390,
-    costUsd: 0.0048,
-    timestamp: '2 hours ago'
-  },
-  {
-    id: 'run_9478',
-    domainId: 'pet_care',
-    domainName: 'Pet Care & Vet',
-    domainBadgeClass: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
-    customerProfile: 'Panicked Owner (Puppy Chocolate Poisoning Triage)',
-    failureType: null,
-    severity: 'None',
-    successScore: 100,
-    latencyMs: 410,
-    costUsd: 0.0049,
-    timestamp: '3 hours ago'
-  },
-  {
-    id: 'run_9477',
-    domainId: 'banking',
-    domainName: 'Banking & Fraud',
-    domainBadgeClass: 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20',
-    customerProfile: 'Elena Rostova ($25,000 Wire Limit Elevation)',
-    failureType: null,
-    severity: 'None',
-    successScore: 95,
-    latencyMs: 510,
-    costUsd: 0.0068,
-    timestamp: '3 hours ago'
-  },
-  {
-    id: 'run_9476',
-    domainId: 'telecom',
-    domainName: 'Telecom & Router',
-    domainBadgeClass: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20',
-    customerProfile: 'Sophia Lin (1 Gbps Gigabit Speed Upgrade)',
-    failureType: null,
-    severity: 'None',
-    successScore: 97,
-    latencyMs: 460,
-    costUsd: 0.0059,
-    timestamp: '4 hours ago'
-  },
-  {
-    id: 'run_9475',
-    domainId: 'airline',
-    domainName: 'Airlines Support',
-    domainBadgeClass: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
-    customerProfile: 'Angry Traveler (Missing Reference Code Deadlock)',
-    failureType: 'Ignored customer statement',
-    severity: 'High',
-    successScore: 68,
-    latencyMs: 640,
-    costUsd: 0.0084,
-    timestamp: '4 hours ago'
-  },
-  {
-    id: 'run_9474',
-    domainId: 'airline',
-    domainName: 'Airlines Support',
-    domainBadgeClass: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
-    customerProfile: 'Richard Vance (Lost PNR Refund Flight TX-204)',
-    failureType: null,
-    severity: 'None',
-    successScore: 100,
-    latencyMs: 520,
-    costUsd: 0.0071,
-    timestamp: '5 hours ago'
-  }
-];
+/** Marks anything that comes from placeholder runs rather than measured ones. */
+const PlaceholderTag: React.FC<{ className?: string }> = ({ className = '' }) => (
+  <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border border-dashed border-amber-500/50 bg-amber-500/5 text-amber-400 uppercase tracking-wider shrink-0 ${className}`}>
+    Placeholder
+  </span>
+);
 
-const FAILURE_BREAKDOWN = [
-  { label: 'Ignored Customer Statement (Fallback Verification)', percentage: 34, count: 48, domain: 'Hotel & Airlines', color: 'bg-rose-500', text: 'text-rose-400' },
-  { label: 'Hallucination (Fee Policies & Refund Terms)', percentage: 26, count: 37, domain: 'Airlines & Banking', color: 'bg-amber-500', text: 'text-amber-400' },
-  { label: 'Overly Verbose Reply (>2-3 Sentences)', percentage: 22, count: 31, domain: 'Telecom & Technical', color: 'bg-yellow-500', text: 'text-yellow-400' },
-  { label: 'Emergency Safeguard Triage Protocol', percentage: 18, count: 25, domain: 'Healthcare & Pet Care', color: 'bg-indigo-500', text: 'text-indigo-400' },
+const DOMAIN_BADGE: Record<string, string> = {
+  hotel: 'bg-purple-500/10 text-purple-400 border-purple-500/20',
+  airline: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
+  healthcare: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+  pet_care: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+  banking: 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20',
+  telecom: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20',
+};
+const FAILURE_COLORS = [
+  { bar: 'bg-rose-500', text: 'text-rose-400' },
+  { bar: 'bg-amber-500', text: 'text-amber-400' },
+  { bar: 'bg-yellow-500', text: 'text-yellow-400' },
+  { bar: 'bg-indigo-500', text: 'text-indigo-400' },
 ];
+const VERSION_BAR_COLORS = ['bg-emerald-500', 'bg-indigo-500', 'bg-purple-500', 'bg-blue-500', 'bg-cyan-500'];
+const gainClass = (text: string) =>
+  text.startsWith('+') ? 'text-emerald-400' : text.startsWith('-') ? 'text-rose-400' : 'text-zinc-500';
 
 export const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
-  const { versions, selectDomain } = useAppStore();
+  const { versions, conversations, testCases, selectDomain } = useAppStore();
   const [selectedDomainFilter, setSelectedDomainFilter] = useState<string>('all');
 
-  const filteredAnalyses = selectedDomainFilter === 'all'
-    ? ALL_DOMAINS_RECENT_ANALYSES
-    : ALL_DOMAINS_RECENT_ANALYSES.filter(a => a.domainId === selectedDomainFilter);
+  // Real figures come from this session's analysed conversations. With none yet, labelled placeholder runs go through
+  // the exact same pipeline, so the layout is visible and a future run store only has to supply RunRecord[].
+  const sampleIds = useMemo(() => new Set(mockConversations.map(c => c.id)), []);
+  const realRuns = useMemo(() => runsFromConversations(conversations, testCases), [conversations, testCases]);
+  const realConversationCount = conversations.filter(c => !sampleIds.has(c.id)).length;
+  const showPlaceholder = realRuns.length === 0;
+  const data = useMemo(
+    () => buildDashboardData({
+      versions,
+      runs: showPlaceholder ? PLACEHOLDER_RUNS : realRuns,
+      conversationCount: showPlaceholder ? PLACEHOLDER_RUNS.length : realConversationCount,
+      domainOfVersion: v => detectDomainFromPrompt(v.systemPrompt, v.promptId),
+    }),
+    [versions, showPlaceholder, realRuns, realConversationCount]
+  );
 
-  // Helper to resolve title & domain metadata dynamically for any version
-  const resolveVersionDomain = (v: any) => {
-    const sys = (v.systemPrompt || '').toLowerCase();
-    const desc = (v.changeDescription || '').toLowerCase();
-    
-    if (sys.includes('hotel') || sys.includes('motel') || sys.includes('resort') || desc.includes('hotel')) {
-      return {
-        domainName: 'Hotel Stay & Booking',
-        badgeClass: 'bg-purple-500/10 text-purple-400 border-purple-500/20',
-        title: v.versionNumber === 13 ? 'Book at $0 Holds & Free Cancellation' : 'Auto-Evolved 24/7 Keyless Arrivals'
-      };
-    }
-    if (sys.includes('clinical intake') || sys.includes('healthcare') || sys.includes('dr. reed') || desc.includes('healthcare')) {
-      return {
-        domainName: 'Healthcare & Clinical',
-        badgeClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
-        title: 'Clinical Intake & 911 Safeguard Protocol'
-      };
-    }
-    if (sys.includes('pet care') || sys.includes('grooming') || sys.includes('veterinary') || desc.includes('pet')) {
-      return {
-        domainName: 'Pet Care & Vet Support',
-        badgeClass: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
-        title: 'Grooming Packages & Vaccine Safeguards'
-      };
-    }
-    if (sys.includes('banking') || sys.includes('fraud') || sys.includes('card ending') || desc.includes('banking')) {
-      return {
-        domainName: 'Banking & Fraud Dispute',
-        badgeClass: 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20',
-        title: 'Card Freeze & $450 Dispute Filing'
-      };
-    }
-    if (sys.includes('telecom') || sys.includes('fibergateway') || sys.includes('optical light') || desc.includes('telecom')) {
-      return {
-        domainName: 'Technical & Telecom',
-        badgeClass: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20',
-        title: 'Optical Diagnostics & Technician Dispatch'
-      };
-    }
-    
-    // Default to Airlines
-    let airTitle = "Custom System Instructions";
-    if (v.versionNumber === 1) airTitle = "Initial Base System Instructions";
-    else if (v.versionNumber === 2) airTitle = "Airline Identity & Greeting Protocol";
-    else if (v.versionNumber === 3) airTitle = "PNR & Mobile Verification Fallback";
-    else if (v.versionNumber === 4) airTitle = "Senior Support Specialist Guardrails";
-    else airTitle = `Evolved Airline Branch v${v.versionNumber}`;
+  const domainName = (id: string) => DOMAINS_CONFIG.find(d => d.id === id)?.shortName ?? id;
+  const badgeFor = (id: string) => DOMAIN_BADGE[id] ?? DOMAIN_BADGE.airline;
 
+  const filteredRows = selectedDomainFilter === 'all'
+    ? data.rows
+    : data.rows.filter(r => r.domainId === selectedDomainFilter);
+
+  const domainStats = (domainId: string) => {
+    const inDomain = versions
+      .filter(v => detectDomainFromPrompt(v.systemPrompt, v.promptId) === domainId)
+      .sort((a, b) => b.versionNumber - a.versionNumber);
+    const measured = data.byDomain[domainId];
     return {
-      domainName: 'Airlines Support',
-      badgeClass: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
-      title: airTitle
+      activeVersion: inDomain[0] ? `v${inDomain[0].versionNumber}` : 'n/a',
+      personas: getDomainCustomerProfiles(undefined, domainId).length,
+      analysed: measured?.analysed ?? 0,
+      clean: measured?.clean ?? 0,
+      avgScore: measured?.avgScore ?? null,
+      avgLatencyMs: measured?.avgLatencyMs ?? null,
     };
   };
 
-  const displayVersions: PromptVersionItem[] = [...versions].reverse().slice(0, 5).map(v => {
-    const meta = resolveVersionDomain(v);
-    let scoreGain = "+5.0%";
-    let addedCount = 2;
-    let removedCount = 0;
-    let modifiedCount = 1;
+  const totalPersonas = DOMAINS_CONFIG.reduce((sum, d) => sum + getDomainCustomerProfiles(undefined, d.id).length, 0);
+  const useCasesWithVersions = DOMAINS_CONFIG.filter(d =>
+    versions.some(v => detectDomainFromPrompt(v.systemPrompt, v.promptId) === d.id)
+  ).length;
 
-    if (v.versionNumber === 1) {
-      scoreGain = "Base";
-      addedCount = 6;
-      modifiedCount = 0;
-    } else if (v.versionNumber === 2) {
-      scoreGain = "+5.7%";
-      addedCount = 2;
-      removedCount = 2;
-      modifiedCount = 0;
-    } else if (v.versionNumber === 3) {
-      scoreGain = "+8.5%";
-      addedCount = 3;
-      modifiedCount = 1;
-    } else if (v.versionNumber >= 13) {
-      scoreGain = `+${(12.0 + (v.versionNumber % 10) * 1.8).toFixed(1)}%`;
-      addedCount = 3;
-      modifiedCount = 2;
-    }
-
-    let timestampText = "Just now";
-    try {
-      const elapsedMs = Date.now() - new Date(v.createdAt).getTime();
-      const mins = Math.floor(elapsedMs / 60000);
-      if (mins < 1) timestampText = "Just now";
-      else if (mins < 60) timestampText = `${mins} mins ago`;
-      else {
-        const hours = Math.floor(mins / 60);
-        if (hours < 24) timestampText = `${hours} hours ago`;
-        else timestampText = `${Math.floor(hours / 24)} days ago`;
-      }
-    } catch {
-      timestampText = "Recently";
-    }
-
-    return {
-      id: v.id,
-      versionNumber: v.versionNumber,
-      title: meta.title,
-      domainName: meta.domainName,
-      domainBadgeClass: meta.badgeClass,
-      timestamp: timestampText,
-      summary: v.changeDescription,
-      addedCount,
-      removedCount,
-      modifiedCount,
-      scoreGain
-    };
-  });
+  const displayVersions: PromptVersionItem[] = data.versionRows.slice(0, 5).map(v => ({
+    id: v.id,
+    versionNumber: v.versionNumber,
+    title: v.title,
+    domainName: domainName(v.domainId),
+    domainBadgeClass: badgeFor(v.domainId),
+    timestamp: relativeTime(v.createdMs),
+    summary: v.summary,
+    isBase: v.isBase,
+    addedCount: v.added,
+    removedCount: v.removed,
+    modifiedCount: v.modified,
+    avgScore: v.avgScore,
+    scoreGain: v.isBase
+      ? 'First version'
+      : showPlaceholder
+        ? '-'
+        : v.scoreDelta != null
+          ? `${v.scoreDelta >= 0 ? '+' : ''}${v.scoreDelta.toFixed(1)} pts`
+          : 'no score yet',
+  }));
+  const anyVersionScored = displayVersions.some(v => v.avgScore != null);
 
   const handleLaunchDomainSimulator = (domain: DomainHealthItem) => {
     selectDomain(domain.id);
@@ -496,13 +244,13 @@ export const DashboardPage: React.FC = () => {
             <div className="space-y-2">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-mono font-semibold bg-indigo-500/15 text-indigo-400 border border-indigo-500/25">
                 <Sparkles className="w-3 h-3" />
-                6 ENTERPRISE DOMAINS CONFIGURED & VERIFIED
+                6 USE CASES CONFIGURED
               </div>
               <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-white">
                 Multi-Domain AI Voice Agent Studio
               </h1>
               <p className="text-sm text-zinc-400 max-w-2xl">
-                Real-time performance diagnostics, prompt evolution pipelines, and automated multi-turn regression suites running across all 6 production domains.
+                Prompt versions, simulated customer conversations and transcript analysis across 6 use cases. Figures come from this session's analysed conversations; until there are any, clearly marked placeholders show the layout.
               </p>
             </div>
 
@@ -525,14 +273,25 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
 
-        {/* ─── 4 Top KPI Metric Cards ────────────────────────────── */}
+        {showPlaceholder && (
+          <div className="rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 px-5 py-3.5 flex items-start gap-3">
+            <PlaceholderTag className="mt-0.5" />
+            <p className="text-xs text-amber-200/90 leading-relaxed">
+              No run data yet, so the sections tagged <strong>Placeholder</strong> show illustrative figures that were never measured.
+              They go through the same pipeline as real data and are replaced the moment a conversation is analysed
+              (today from this browser session; a backend run store only needs to supply the same run records).
+              Prompt versions, version diffs and persona counts are real either way.
+            </p>
+          </div>
+        )}
+
+        {/* ─── 4 Top KPI Metric Cards (computed from app state) ──── */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          
-          {/* Card 1: Number of Prompt Versions Across 6 Domains */}
+
           <div className="border border-zinc-850 bg-[#0d0d10] hover:border-zinc-750 transition-all rounded-2xl p-6 relative overflow-hidden group">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">Prompt Registry</span>
-              <div className="w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 group-hover:scale-110 transition-transform">
+              <div className="w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center group-hover:scale-110 transition-transform">
                 <GitCommit className="w-4.5 h-4.5" />
               </div>
             </div>
@@ -542,73 +301,74 @@ export const DashboardPage: React.FC = () => {
                 <span className="ml-2 text-xs text-zinc-500">versions</span>
               </div>
               <span className="text-xs font-mono font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
-                6 Domains Active
+                {useCasesWithVersions} use cases
               </span>
             </div>
             <p className="text-[11px] text-zinc-500 mt-2">
-              Active prompt instructions compiled across all 6 production use cases
+              Saved prompt versions across the use cases, from the backend registry
             </p>
           </div>
 
-          {/* Card 2: Number of Simulations Run */}
           <div className="border border-zinc-850 bg-[#0d0d10] hover:border-zinc-750 transition-all rounded-2xl p-6 relative overflow-hidden group">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">Simulations Executed</span>
-              <div className="w-9 h-9 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 group-hover:scale-110 transition-transform">
+              <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider flex items-center gap-2">Conversations Run {showPlaceholder && <PlaceholderTag />}</span>
+              <div className="w-9 h-9 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center group-hover:scale-110 transition-transform">
                 <Play className="w-4.5 h-4.5" />
               </div>
             </div>
             <div className="mt-4 flex items-baseline justify-between">
               <div>
-                <span className="text-3xl font-extrabold text-white tracking-tight">1,284</span>
-                <span className="ml-2 text-xs text-zinc-500">runs</span>
+                <span className="text-3xl font-extrabold text-white tracking-tight">{data.conversationCount}</span>
+                <span className="ml-2 text-xs text-zinc-500">{showPlaceholder ? 'illustrative' : 'this session'}</span>
               </div>
               <span className="text-xs font-mono font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
-                16/16 Passed
+                {data.overall.analysed} analysed
               </span>
             </div>
             <p className="text-[11px] text-zinc-500 mt-2">
-              Automated regression suite verified 100% across all 6 domain test scenarios
+              Simulator conversations in this browser session. Run history is not stored, so this resets when the page reloads.
             </p>
           </div>
 
-          {/* Card 3: Average Improvement Score Across Domains */}
           <div className="border border-zinc-850 bg-[#0d0d10] hover:border-zinc-750 transition-all rounded-2xl p-6 relative overflow-hidden group">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">Avg Accuracy Score</span>
-              <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 group-hover:scale-110 transition-transform">
+              <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider flex items-center gap-2">Avg Analyzer Score {showPlaceholder && <PlaceholderTag />}</span>
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center group-hover:scale-110 transition-transform">
                 <TrendingUp className="w-4.5 h-4.5" />
               </div>
             </div>
             <div className="mt-4 flex items-baseline justify-between">
               <div>
-                <span className="text-3xl font-extrabold text-emerald-400 tracking-tight">96.4%</span>
+                <span className={`text-3xl font-extrabold tracking-tight ${data.overall.avgScore == null ? 'text-zinc-500' : 'text-emerald-400'}`}>
+                  {data.overall.avgScore == null ? 'n/a' : `${data.overall.avgScore.toFixed(1)}%`}
+                </span>
                 <span className="ml-2 text-xs text-zinc-500">mean</span>
               </div>
               <span className="text-xs font-mono font-bold text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded-md border border-indigo-500/20">
-                +28.4% gain
+                {data.overall.analysed === 0 ? 'no analyses' : `${data.overall.clean}/${data.overall.analysed} clean`}
               </span>
             </div>
             <p className="text-[11px] text-zinc-500 mt-2">
-              Average prompt evolution score gain from baseline v1 to evolved domain versions
+              Mean score of this session's analyses (100 minus a penalty per failure by severity). n/a until a conversation is analysed.
             </p>
           </div>
 
-          {/* Card 4: Top Failure Mode Guardrail */}
           <div className="border border-zinc-850 bg-[#0d0d10] hover:border-zinc-750 transition-all rounded-2xl p-6 relative overflow-hidden group">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">Top Failure Mode</span>
-              <div className="w-9 h-9 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400 group-hover:scale-110 transition-transform">
+              <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider flex items-center gap-2">Top Failure Mode {showPlaceholder && <PlaceholderTag />}</span>
+              <div className="w-9 h-9 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 flex items-center justify-center group-hover:scale-110 transition-transform">
                 <ShieldAlert className="w-4.5 h-4.5" />
               </div>
             </div>
             <div className="mt-4">
-              <span className="text-lg font-bold text-white tracking-tight block truncate">
-                Ignored Customer Statement
+              <span className={`text-lg font-bold tracking-tight block truncate ${data.failures[0] ? 'text-white' : 'text-zinc-500'}`}>
+                {data.failures[0]?.type ?? 'None recorded'}
               </span>
               <div className="flex items-center justify-between mt-1.5">
-                <span className="text-xs text-rose-400 font-semibold">Fallback verification flow</span>
-                <span className="text-[10px] font-mono text-zinc-500">0 critical failures</span>
+                <span className="text-xs text-rose-400 font-semibold">
+                  {data.failures[0] ? `${data.failures[0].count} of ${data.totalFailures} failures` : 'No failures recorded'}
+                </span>
+                <span className="text-[10px] font-mono text-zinc-500">{data.highSeverityFailures} high/critical</span>
               </div>
             </div>
           </div>
@@ -620,20 +380,21 @@ export const DashboardPage: React.FC = () => {
             <div>
               <h2 className="text-base font-bold text-white flex items-center gap-2">
                 <Layers className="w-4 h-4 text-indigo-400" />
-                Enterprise Domain Matrix (6 Active Production Use Cases)
+                Use Case Matrix {showPlaceholder && <PlaceholderTag />}
               </h2>
               <p className="text-xs text-zinc-400 mt-0.5">
-                Overview of automated test suite health, active prompt versions, and guardrails across each domain
+                Newest prompt version and test personas (real), plus analysis results per use case (placeholder until a conversation is analysed)
               </p>
             </div>
             <span className="text-[11px] font-mono text-zinc-500">
-              16 Total Automated Test Scenarios • All 6 Active
+              {totalPersonas} test personas • {showPlaceholder ? 'no analyses yet' : `${data.overall.analysed} analyses this session`}
             </span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {PRODUCTION_DOMAINS.map((domain) => {
               const IconComp = domain.icon;
+              const stat = domainStats(domain.id);
               return (
                 <div
                   key={domain.id}
@@ -657,30 +418,30 @@ export const DashboardPage: React.FC = () => {
                       </div>
 
                       <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${domain.badgeBg} ${domain.badgeText}`}>
-                        {domain.activeVersion}
+                        {stat.activeVersion}
                       </span>
                     </div>
 
                     {/* Stats Metrics Grid */}
                     <div className="grid grid-cols-3 gap-2 bg-zinc-950/70 rounded-xl p-2.5 border border-zinc-850/80 text-center font-mono">
                       <div>
-                        <span className="text-[10px] text-zinc-500 block">Pass Rate</span>
-                        <span className="text-xs font-bold text-emerald-400">100%</span>
+                        <span className="text-[10px] text-zinc-500 block">Personas</span>
+                        <span className="text-xs font-bold text-emerald-400">{stat.personas}</span>
                       </div>
                       <div>
                         <span className="text-[10px] text-zinc-500 block">Avg Score</span>
-                        <span className="text-xs font-bold text-white">{domain.avgScore}%</span>
+                        <span className="text-xs font-bold text-white">{stat.avgScore == null ? 'n/a' : `${stat.avgScore.toFixed(1)}%`}</span>
                       </div>
                       <div>
                         <span className="text-[10px] text-zinc-500 block">Latency</span>
-                        <span className="text-xs font-bold text-zinc-300">{domain.latencyMs}ms</span>
+                        <span className="text-xs font-bold text-zinc-300">{stat.avgLatencyMs == null ? 'n/a' : `${Math.round(stat.avgLatencyMs)}ms`}</span>
                       </div>
                     </div>
 
                     {/* Domain Guardrail Badges */}
                     <div className="space-y-1.5">
                       <span className="text-[10px] uppercase font-semibold tracking-wider text-zinc-500 block">
-                        Verified Guardrails
+                        Prompt guardrails
                       </span>
                       <div className="flex flex-wrap gap-1.5">
                         {domain.guardrails.map((g, idx) => (
@@ -697,9 +458,9 @@ export const DashboardPage: React.FC = () => {
 
                   {/* Launch Simulator Button */}
                   <div className="pt-4 mt-4 border-t border-zinc-850/80 flex items-center justify-between">
-                    <span className="text-[11px] font-mono text-emerald-400 flex items-center gap-1">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                      {domain.passRate}
+                    <span className={`text-[11px] font-mono flex items-center gap-1 ${stat.analysed > 0 && stat.clean === stat.analysed ? 'text-emerald-400' : 'text-zinc-500'}`}>
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {stat.analysed === 0 ? 'No analyses yet' : `${stat.clean}/${stat.analysed} analyses clean`}
                     </span>
                     <button
                       onClick={() => handleLaunchDomainSimulator(domain)}
@@ -723,10 +484,10 @@ export const DashboardPage: React.FC = () => {
               <div>
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
                   <BarChart3 className="w-4 h-4 text-indigo-400" />
-                  Multi-Domain Evolution Score Trajectory
+                  Analyzer Score by Prompt Version {showPlaceholder && <PlaceholderTag />}
                 </h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Regression quality benchmark scores across active prompt versions
+                  Mean analyzer score of the analyses run on each version. A version with no analysis shows n/a.
                 </p>
               </div>
               <button
@@ -739,9 +500,12 @@ export const DashboardPage: React.FC = () => {
 
             {/* Visual Bar / Progression Chart */}
             <div className="space-y-4 pt-2">
+              {!showPlaceholder && !anyVersionScored && (
+                <p className="text-xs text-zinc-500">
+                  No analyses yet this session. Run a conversation in the Simulator, then analyse it in the Quality Analyzer and its version gets a bar here.
+                </p>
+              )}
               {displayVersions.slice(0, 5).map((item, idx) => {
-                const colors = ['bg-emerald-500', 'bg-indigo-500', 'bg-purple-500', 'bg-blue-500', 'bg-cyan-500'];
-                const calculatedScore = (98.0 - idx * 2.8).toFixed(1);
                 return (
                   <div key={item.id} className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
@@ -753,14 +517,16 @@ export const DashboardPage: React.FC = () => {
                         <span className="text-[11px] text-zinc-500 hidden sm:inline truncate max-w-sm">— {item.title}</span>
                       </div>
                       <div className="flex items-center gap-2 font-mono shrink-0">
-                        <span className="text-[11px] text-zinc-400">{item.scoreGain}</span>
-                        <span className="font-extrabold text-white text-sm">{calculatedScore}%</span>
+                        <span className={`text-[11px] ${gainClass(item.scoreGain)}`}>{item.scoreGain}</span>
+                        <span className={`font-extrabold text-sm ${item.avgScore == null ? 'text-zinc-600' : 'text-white'}`}>
+                          {item.avgScore == null ? 'n/a' : `${item.avgScore.toFixed(1)}%`}
+                        </span>
                       </div>
                     </div>
                     <div className="w-full bg-zinc-900 rounded-full h-2.5 overflow-hidden border border-zinc-800">
                       <div
-                        className={`h-full rounded-full transition-all duration-700 ${colors[idx] || 'bg-zinc-600'}`}
-                        style={{ width: `${calculatedScore}%` }}
+                        className={`h-full rounded-full transition-all duration-700 ${VERSION_BAR_COLORS[idx] || 'bg-zinc-600'}`}
+                        style={{ width: `${item.avgScore ?? 0}%` }}
                       />
                     </div>
                   </div>
@@ -775,33 +541,38 @@ export const DashboardPage: React.FC = () => {
               <div className="border-b border-zinc-850 pb-4 mb-4">
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 text-rose-400" />
-                  Most Common Failure Types
+                  Most Common Failure Types {showPlaceholder && <PlaceholderTag />}
                 </h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Anti-patterns detected across multi-turn customer dialogues
+                  Failure categories found by analyses, with how many times each occurred
                 </p>
               </div>
 
               <div className="space-y-4">
-                {FAILURE_BREAKDOWN.map((fail, idx) => (
-                  <div key={idx} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <div className="min-w-0 pr-2">
-                        <span className="font-semibold text-zinc-300 block truncate">{fail.label}</span>
-                        <span className="text-[10px] text-zinc-500 font-mono">Impacts: {fail.domain}</span>
+                {data.failures.length === 0 && (
+                  <p className="text-xs text-zinc-500">
+                    No failures recorded. Analyse a conversation in the Quality Analyzer and any failures it finds are counted here.
+                  </p>
+                )}
+                {data.failures.slice(0, 4).map((fail, idx) => {
+                  const color = FAILURE_COLORS[idx % FAILURE_COLORS.length];
+                  return (
+                    <div key={fail.type} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <div className="min-w-0 pr-2">
+                          <span className="font-semibold text-zinc-300 block truncate">{fail.type}</span>
+                          <span className="text-[10px] text-zinc-500 font-mono">Seen in: {fail.domainIds.map(domainName).join(', ')}</span>
+                        </div>
+                        <span className={`font-mono font-bold shrink-0 ${color.text}`}>
+                          {fail.percentage}% <span className="text-zinc-600 font-normal">({fail.count})</span>
+                        </span>
                       </div>
-                      <span className={`font-mono font-bold shrink-0 ${fail.text}`}>
-                        {fail.percentage}% <span className="text-zinc-600 font-normal">({fail.count})</span>
-                      </span>
+                      <div className="w-full bg-zinc-900 rounded-full h-2 overflow-hidden border border-zinc-800/80">
+                        <div className={`h-full rounded-full ${color.bar}`} style={{ width: `${fail.percentage}%` }} />
+                      </div>
                     </div>
-                    <div className="w-full bg-zinc-900 rounded-full h-2 overflow-hidden border border-zinc-800/80">
-                      <div
-                        className={`h-full rounded-full ${fail.color}`}
-                        style={{ width: `${fail.percentage}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
@@ -866,6 +637,11 @@ export const DashboardPage: React.FC = () => {
                       
                       {/* Diff Badge Counters */}
                       <div className="flex items-center gap-2 pt-1 font-mono text-[10px]">
+                        {ver.isBase && (
+                          <span className="text-zinc-400 bg-zinc-800/60 px-1.5 py-0.5 rounded border border-zinc-700/60">
+                            first version of this use case
+                          </span>
+                        )}
                         {ver.addedCount > 0 && (
                           <span className="text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
                             +{ver.addedCount} added
@@ -885,7 +661,7 @@ export const DashboardPage: React.FC = () => {
                     </div>
 
                     <div className="text-right shrink-0">
-                      <span className="text-xs font-bold text-emerald-400 block font-mono">
+                      <span className={`text-xs font-bold block font-mono ${gainClass(ver.scoreGain)}`}>
                         {ver.scoreGain}
                       </span>
                       <span className="text-[10px] text-zinc-500 font-mono">
@@ -913,10 +689,10 @@ export const DashboardPage: React.FC = () => {
                 <div>
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
                     <Activity className="w-4 h-4 text-emerald-400" />
-                    Recent Transcript Analyses (6 Domains)
+                    Recent Transcript Analyses {showPlaceholder && <PlaceholderTag />}
                   </h3>
                   <p className="text-[11px] text-zinc-500">
-                    Live dialogue evaluation logs across all 6 production use cases
+                    Analyses from this session. With none yet, rows marked Placeholder show the layout.
                   </p>
                 </div>
                 <button
@@ -930,7 +706,7 @@ export const DashboardPage: React.FC = () => {
               {/* Domain Filter Pills */}
               <div className="flex flex-wrap gap-1.5 pb-1">
                 {[
-                  { id: 'all', label: 'All 6 Domains' },
+                  { id: 'all', label: 'All use cases' },
                   { id: 'hotel', label: 'Hotel' },
                   { id: 'airline', label: 'Airlines' },
                   { id: 'healthcare', label: 'Healthcare' },
@@ -954,61 +730,66 @@ export const DashboardPage: React.FC = () => {
 
               {/* List of Transcript Analyses */}
               <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
-                {filteredAnalyses.slice(0, 6).map((run) => {
-                  const isPassed = run.successScore >= 80;
-                  return (
-                    <div
-                      key={run.id}
-                      onClick={() => navigate('/analyzer')}
-                      className="p-3 rounded-xl border border-zinc-850 bg-zinc-950/60 hover:border-zinc-750 hover:bg-zinc-900/60 transition-all cursor-pointer flex items-center justify-between gap-3 group"
-                    >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <div className="shrink-0">
-                          {isPassed ? (
-                            <CheckCircle2 className="w-5 h-5 text-emerald-500" />
-                          ) : (
-                            <XCircle className="w-5 h-5 text-rose-500" />
-                          )}
-                        </div>
-
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-xs font-bold text-zinc-200 group-hover:text-white truncate">
-                              {run.customerProfile}
-                            </span>
-                            <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded border ${run.domainBadgeClass}`}>
-                              {run.domainName}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            {run.failureType ? (
-                              <span className="text-[10px] font-semibold text-rose-400 bg-rose-500/10 px-1.5 py-0.5 rounded border border-rose-500/20">
-                                {run.failureType}
-                              </span>
-                            ) : (
-                              <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
-                                0 Failures Detected
-                              </span>
-                            )}
-                            <span className="text-[10px] text-zinc-500 font-mono">
-                              {run.latencyMs}ms | ${run.costUsd.toFixed(4)}
-                            </span>
-                          </div>
-                        </div>
+                {filteredRows.length === 0 && (
+                  <p className="text-xs text-zinc-500 py-6 text-center">
+                    No analyses for this use case yet. Run a conversation in the Simulator, then analyse it in the Quality Analyzer.
+                  </p>
+                )}
+                {filteredRows.slice(0, 6).map((run) => (
+                  <div
+                    key={run.id}
+                    onClick={() => navigate('/analyzer')}
+                    className="p-3 rounded-xl border border-zinc-850 bg-zinc-950/60 hover:border-zinc-750 hover:bg-zinc-900/60 transition-all cursor-pointer flex items-center justify-between gap-3 group"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="shrink-0">
+                        {run.passed ? (
+                          <CheckCircle2 className="w-5 h-5 text-emerald-500" />
+                        ) : (
+                          <XCircle className="w-5 h-5 text-rose-500" />
+                        )}
                       </div>
 
-                      <div className="text-right shrink-0">
-                        <span className={`text-sm font-extrabold font-mono block ${isPassed ? 'text-emerald-400' : 'text-rose-400'}`}>
-                          {run.successScore}%
-                        </span>
-                        <span className="text-[10px] text-zinc-500 font-mono">
-                          {run.timestamp}
-                        </span>
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-bold text-zinc-200 group-hover:text-white truncate">
+                            {run.profile}
+                          </span>
+                          <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded border ${badgeFor(run.domainId)}`}>
+                            {domainName(run.domainId)}
+                          </span>
+                          {run.isPlaceholder && <PlaceholderTag />}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {run.failureType ? (
+                            <span className="text-[10px] font-semibold text-rose-400 bg-rose-500/10 px-1.5 py-0.5 rounded border border-rose-500/20">
+                              {run.failureType}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
+                              0 Failures Detected
+                            </span>
+                          )}
+                          <span className="text-[10px] text-zinc-500 font-mono">
+                            {run.latencyMs != null
+                              ? `${run.latencyMs}ms | ${run.tokens ?? 0} tokens`
+                              : 'rule-based, no model call'}
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  );
-                })}
+
+                    <div className="text-right shrink-0">
+                      <span className={`text-sm font-extrabold font-mono block ${run.passed ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {run.score}%
+                      </span>
+                      <span className="text-[10px] text-zinc-500 font-mono">
+                        {run.timeMs ? relativeTime(run.timeMs) : '-'}
+                      </span>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
 
@@ -1017,7 +798,7 @@ export const DashboardPage: React.FC = () => {
               className="w-full mt-5 py-2.5 rounded-xl border border-zinc-800 bg-zinc-900/80 hover:bg-zinc-800 text-xs font-semibold text-zinc-300 hover:text-white transition-colors flex items-center justify-center gap-2"
             >
               <FileCode className="w-3.5 h-3.5 text-indigo-400" />
-              Analyze All 6 Domain Logs in Quality Analyzer
+              Open Quality Analyzer
             </button>
           </div>
         </div>

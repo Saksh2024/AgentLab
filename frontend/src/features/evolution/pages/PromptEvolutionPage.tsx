@@ -32,7 +32,12 @@ interface Version {
   previous_prompt: string;
   improved_prompt: string;
   summary_of_changes: string;
+  // The use case the version was saved under. Older rows have none, so those fall back to a keyword guess.
+  domain?: string | null;
 }
+
+// Prefer the saved use case; only guess from the prompt text for versions saved before use cases were stored.
+const domainOfVersion = (v: Version): string => v.domain || detectDomainFromPrompt(v.improved_prompt || v.previous_prompt);
 
 interface DiffChunk {
   line: string;
@@ -192,6 +197,7 @@ export const PromptEvolutionPage: React.FC = () => {
   const [formPrev, setFormPrev] = useState('');
   const [formImproved, setFormImproved] = useState('');
   const [formSummary, setFormSummary] = useState('');
+  const [formDomain, setFormDomain] = useState<string>(selectedDomainId || 'hotel');
   const [isSaving, setIsSaving] = useState(false);
 
   const fetchVersions = useCallback(async () => {
@@ -265,6 +271,7 @@ export const PromptEvolutionPage: React.FC = () => {
           previous_prompt: formPrev,
           improved_prompt: formImproved,
           summary_of_changes: formSummary,
+          domain: formDomain,
         }),
       });
       if (!res.ok) throw new Error('Failed to save version');
@@ -326,10 +333,7 @@ export const PromptEvolutionPage: React.FC = () => {
   const filteredVersions = useMemo(() => {
     let result = versions;
     if (domainFilter !== 'all') {
-      result = result.filter(v => {
-        const dId = detectDomainFromPrompt(v.improved_prompt || v.previous_prompt);
-        return dId === domainFilter;
-      });
+      result = result.filter(v => domainOfVersion(v) === domainFilter);
     }
     if (!searchQuery.trim()) return result;
     const q = searchQuery.toLowerCase();
@@ -461,6 +465,16 @@ export const PromptEvolutionPage: React.FC = () => {
               placeholder="Improved prompt..."
               className="w-full h-16 bg-zinc-950 border border-zinc-800 rounded p-2 text-zinc-200 text-[11px] resize-none focus:outline-none focus:border-indigo-500 font-mono"
             />
+            <select
+              value={formDomain}
+              onChange={e => setFormDomain(e.target.value)}
+              className="w-full bg-zinc-950 border border-zinc-800 rounded p-2 text-zinc-200 text-[11px] focus:outline-none focus:border-indigo-500 cursor-pointer"
+              aria-label="Use case this version belongs to"
+            >
+              {DOMAINS_CONFIG.map(d => (
+                <option key={d.id} value={d.id}>{d.emoji} {d.name}</option>
+              ))}
+            </select>
             <input
               value={formSummary}
               onChange={e => setFormSummary(e.target.value)}
@@ -500,7 +514,7 @@ export const PromptEvolutionPage: React.FC = () => {
               const isSelected = selectedId === v.id;
               const isActive = activeVersionId === `ver_v${v.version_number}`;
               const isLatest = i === 0;
-              const domId = detectDomainFromPrompt(v.improved_prompt || v.previous_prompt);
+              const domId = domainOfVersion(v);
               const domObj = DOMAINS_CONFIG.find(d => d.id === domId);
 
               return (

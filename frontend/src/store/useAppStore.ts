@@ -61,7 +61,6 @@ interface AppState {
   sendMessage: (text: string) => void;
   appendAgentStream: (chunk: string) => void;
   setAgentTyping: (isTyping: boolean) => void;
-  runBatchRegression: (versionId: string, onProgress?: (completed: number, total: number) => void) => void;
   fetchVersions: () => Promise<void>;
   setConversationReport: (conversationId: string, report: AnalysisReport) => void;
   addConversation: (conv: Conversation) => void;
@@ -513,75 +512,6 @@ export const useAppStore = create<AppState>((set, get) => ({
           messages
         }
       };
-    });
-  },
-  
-  runBatchRegression: (versionId, onProgress) => {
-    const { testCases, versions } = get();
-    const targetVersion = versions.find(v => v.id === versionId);
-    if (!targetVersion) return;
-    
-    let completedCount = 0;
-    const totalCount = testCases.length;
-    const newConversations: Conversation[] = [];
-    
-    testCases.forEach((tc, idx) => {
-      setTimeout(() => {
-        const successScore = versionId === 'ver_v2' 
-          ? 100 
-          : tc.id === 'tc_angry_no_code' ? 40 : 100;
-          
-        const messages: Message[] = [
-          { id: `b_msg_1_${idx}`, sender: 'agent', content: 'Hello! Thank you for calling SwiftAir. How can I assist you?', timestamp: new Date().toISOString() },
-          { id: `b_msg_2_${idx}`, sender: 'customer', content: tc.goal, timestamp: new Date().toISOString() },
-          { id: `b_msg_3_${idx}`, sender: 'agent', content: successScore === 100 ? 'Let me lookup your reservation details. Verified.' : 'I must obtain your booking code to process this.', timestamp: new Date().toISOString() }
-        ];
-        
-        const analysis: AnalysisReport = {
-          id: `an_b_${Math.random().toString(36).substr(2, 6)}`,
-          conversationId: `conv_b_${idx}_${Math.random().toString(36).substr(2, 4)}`,
-          promptVersionId: versionId,
-          successScore,
-          hasFailures: successScore < 100,
-          checklistResults: targetVersion.checklistConstraints.map((c, cIdx) => ({
-            criteria: c,
-            passed: successScore === 100 || cIdx === 0 || cIdx === 4,
-            details: successScore === 100 ? 'Goal criteria met.' : 'Goal validation failed.'
-          })),
-          sentimentScore: successScore === 100 ? 0.4 : -0.7,
-          tokenCount: 950,
-          latencyMs: 780,
-          costUsd: 0.009,
-          rootCauseExplanation: successScore === 100 
-            ? 'Successful regression search fallback execution.' 
-            : 'Failure triggered by booking reference validation loop.',
-          suggestedPromptImprovement: successScore === 100 ? '' : 'Add identity fallback prompts.',
-          createdAt: new Date().toISOString()
-        };
-        
-        const batchConv: Conversation = {
-          id: analysis.conversationId,
-          promptVersionId: versionId,
-          testCaseId: tc.id,
-          runMode: 'background',
-          status: successScore === 100 ? 'completed' : 'failed',
-          messages,
-          analysisReport: analysis,
-          createdAt: new Date().toISOString()
-        };
-        
-        newConversations.push(batchConv);
-        completedCount++;
-        if (onProgress) {
-          onProgress(completedCount, totalCount);
-        }
-        
-        if (completedCount === totalCount) {
-          set((state) => ({
-            conversations: [...newConversations, ...state.conversations]
-          }));
-        }
-      }, (idx + 1) * 300);
     });
   },
   
