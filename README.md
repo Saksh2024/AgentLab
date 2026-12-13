@@ -20,6 +20,25 @@ It is a text-based simulation of voice agents. There is no speech, audio or tele
 
 Six use cases ship with built-in prompts and personas: hotel, airline, healthcare, pet care, banking and telecom.
 
+## Architecture
+
+```mermaid
+flowchart LR
+  B["Browser<br/>React SPA, 5 pages<br/>Zustand store"] -->|"HTTP /api/v1"| N["nginx<br/>(Docker only)"]
+  N --> F["FastAPI backend"]
+  B -.->|"direct: local dev and Render"| F
+  F --> S[("SQLite<br/>prompt_versions")]
+  F --> L["LLM API<br/>OpenAI-compatible<br/>Groq gpt-oss-120b by default"]
+  F --> H["Offline rule engine<br/>no key, or the LLM call failed"]
+```
+
+- **The browser owns the conversation state.** Chats, test cases and analyses live in memory; only prompt versions are saved, in SQLite, each tagged with its use case.
+- **The backend never hides which path answered.** Every simulator reply says whether it came from the live model, the offline rules or a fallback after a failed call.
+- **Nothing is saved by accident.** Analyzing and generating an evolved prompt write nothing; Apply is the single save.
+- **The dashboard is computed, not typed in.** It reads run records, shows tagged placeholders when there are none, and is built so a future run store only needs one adapter.
+
+Request flows (a simulator turn; analyze, generate, apply), the data model, the model fallback ladder, security and deployment are in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## Run it locally
 
 You need Python 3.11+ and Node 22+.
@@ -87,6 +106,7 @@ backend/    FastAPI app (app/api, app/services, app/schemas, app/db.py) and test
 frontend/   React app (src/features/{dashboard,prompt-studio,simulator,analyzer,evolution}, src/store, src/services)
 deploy/     AWS runbook
 render.yaml, docker-compose.yml
-KNOWLEDGE_BASE.md   architecture, API reference, settings
+ARCHITECTURE.md     components, request flows, data model, security, deployment (with diagrams)
+KNOWLEDGE_BASE.md   feature guide, API reference, settings
 CHANGELOG.md        what changed in each release
 ```
