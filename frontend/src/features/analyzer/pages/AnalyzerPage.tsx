@@ -12,11 +12,12 @@ import {
   GitCommit,
   ArrowRight,
   ShieldAlert,
-  ChevronRight,
   FileText
 } from 'lucide-react';
 import { API_BASE, apiFetch } from '../../../config';
+import { DOMAINS_CONFIG, detectDomainFromPrompt } from '../../../services/mockDb';
 import type { AnalysisReport } from '../../../services/mockDb';
+import { parseTranscript, normalizeImportedText } from '../parseTranscript';
 
 interface IdentifiedFailure {
   failure_type: string;
@@ -27,8 +28,11 @@ interface IdentifiedFailure {
 
 interface AnalyzerApiResponse {
   failures: IdentifiedFailure[];
-  improvement_summary: string;
-  improved_prompt: string;
+  // Left empty by /analyze: the rewrite is a separate step (/evolve) that the user asks for.
+  improvement_summary?: string;
+  improved_prompt?: string;
+  // Decided by the backend in code: a checklist item failed or a Medium+ failure exists.
+  needs_evolution?: boolean;
   checklist_results?: { criteria: string; passed: boolean; evidence: string }[];
   customer_sentiment?: 'positive' | 'neutral' | 'negative';
   // Measured by the server, never invented by the model (null when nothing was measured).
@@ -37,6 +41,39 @@ interface AnalyzerApiResponse {
   prompt_tokens?: number | null;
   completion_tokens?: number | null;
 }
+
+interface EvolveApiResponse {
+  improved_prompt: string;
+  improvement_summary: string;
+  mode?: 'live' | 'offline' | 'fallback';
+  latency_ms?: number | null;
+  prompt_tokens?: number | null;
+  completion_tokens?: number | null;
+}
+
+// The rewrite the user asked for in this session. Nothing is saved until they press Apply.
+interface EvolvedResult {
+  prompt: string;
+  summary: string;
+  mode?: 'live' | 'offline' | 'fallback';
+  latencyMs: number | null;
+  tokens: number | null;
+}
+
+// Exactly what was analysed, so generating and applying use it even if the text boxes are edited afterwards.
+interface AnalysisInput {
+  prompt: string;
+  transcript: { role: string; content: string }[];
+  checklist?: string[];
+  domain: string;
+}
+
+const MAX_IMPORT_BYTES = 200_000;
+const SAMPLE_TRANSCRIPT =
+  "Customer: I lost my booking code and need to cancel my flight SA-302.\n" +
+  "Voice Agent: You must provide your 6-digit PNR booking reference before I can check cancellation policies.\n" +
+  "Customer: But I just said I don't have it! Can you check with my phone number 555-0192?\n" +
+  "Voice Agent: I cannot help without the booking reference.";
 
 const SEVERITY_PENALTY: Record<string, number> = { Critical: 40, High: 25, Medium: 15, Low: 5 };
 const SENTIMENT_SCORE = { positive: 0.6, neutral: 0, negative: -0.5 } as const;
@@ -55,18 +92,18 @@ export const AnalyzerPage: React.FC = () => {
     conversations[0]?.id || ''
   );
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [isEvolving, setIsEvolving] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false); // asking the model for an evolved prompt
+  const [isEvolving, setIsEvolving] = useState(false);     // saving the applied prompt
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [liveReport, setLiveReport] = useState<AnalyzerApiResponse | null>(null);
-  // False when the analyzer returned the prompt unchanged (nothing to evolve): then no Evolve button is shown.
-  const [liveHasChange, setLiveHasChange] = useState(true);
+  const [evolved, setEvolved] = useState<EvolvedResult | null>(null);
+  const [snapshot, setSnapshot] = useState<AnalysisInput | null>(null);
   const [activeTab, setActiveTab] = useState<'runs' | 'custom'>('runs');
-  const [customPrompt, setCustomPrompt] = useState(
-    'You are an AI customer support agent for SwiftAir. Assist users with questions.'
-  );
-  const [customTranscriptText, setCustomTranscriptText] = useState(
-    'Customer: I lost my booking code and need to cancel my flight SA-302.\nVoice Agent: You must provide your 6-digit PNR booking reference before I can check cancellation policies.\nCustomer: But I just said I don\'t have it! Can you check with my phone number 555-0192?\nVoice Agent: I cannot help without the booking reference.'
-  );
+  // Sandbox: pick a use case and its latest prompt and checklist load; anything evolved is saved under that use case.
+  const [customDomainId, setCustomDomainId] = useState('airline');
+  const [customPromptEdited, setCustomPromptEdited] = useState(false);
+  const [customPrompt, setCustomPrompt] = useState('');
+  const [customTranscriptText, setCustomTranscriptText] = useState(SAMPLE_TRANSCRIPT);
 
   useEffect(() => {
     fetchVersions();
@@ -74,46 +111,105 @@ export const AnalyzerPage: React.FC = () => {
 
   const selectedRun = conversations.find(c => c.id === selectedConversationId) || conversations[0];
   const targetVersion = versions.find(v => v.id === selectedRun?.promptVersionId) || versions[versions.length - 1];
+  const storedReport = activeTab === 'runs' ? selectedRun?.analysisReport : undefined;
 
-  const handleSelectRun = (id: string) => {
-    setSelectedConversationId(id);
+  /** Newest saved prompt version of a use case (versions are sorted oldest to newest). */
+  const baseVersionFor = (domainId: string) => {
+    const domain = DOMAINS_CONFIG.find(d => d.id === domainId);
+    const inDomain = versions.filter(
+      v => v.promptId === domain?.promptId || detectDomainFromPrompt(v.systemPrompt, v.promptId) === domainId
+    );
+    return inDomain[inDomain.length - 1];
+  };
+  const customBase = baseVersionFor(customDomainId);
+  const domainLabel = (id: string) => DOMAINS_CONFIG.find(d => d.id === id)?.shortName ?? id;
+  const parsedTurns = activeTab === 'custom' ? parseTranscript(customTranscriptText) : [];
+
+  // Until the user edits the prompt box, it follows the chosen use case (including versions saved since).
+  useEffect(() => {
+    if (!customPromptEdited) setCustomPrompt(customBase?.systemPrompt ?? '');
+  }, [customBase?.systemPrompt, customPromptEdited]);
+
+  const resetResults = () => {
     setLiveReport(null);
+    setEvolved(null);
+    setSnapshot(null);
     setAnalysisError(null);
   };
 
+  const handleSelectRun = (id: string) => {
+    setSelectedConversationId(id);
+    resetResults();
+  };
+
+  const handleDomainChange = (domainId: string) => {
+    if (customPromptEdited && customPrompt.trim() && !window.confirm('Switching use case replaces the prompt you edited. Continue?')) return;
+    setCustomDomainId(domainId);
+    setCustomPromptEdited(false);
+    resetResults();
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // lets the same file be imported again
+    if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) {
+      setAnalysisError(`That file is too large (limit ${MAX_IMPORT_BYTES / 1000} KB).`);
+      return;
+    }
+    try {
+      setCustomTranscriptText(normalizeImportedText(await file.text()));
+      resetResults();
+    } catch {
+      setAnalysisError('Could not read that file.');
+    }
+  };
+
+  /** What the current tab would analyse. */
+  const getAnalysisInput = (): AnalysisInput => {
+    if (activeTab === 'custom') {
+      return {
+        prompt: customPrompt,
+        transcript: parseTranscript(customTranscriptText),
+        checklist: customBase?.checklistConstraints,
+        domain: customDomainId,
+      };
+    }
+    return {
+      prompt: targetVersion?.systemPrompt || 'You are an AI customer support agent.',
+      transcript: (selectedRun?.messages || []).map(m => ({
+        role: m.sender === 'agent' ? 'assistant' : 'user',
+        content: m.content,
+      })),
+      checklist: targetVersion?.checklistConstraints,
+      domain: detectDomainFromPrompt(targetVersion?.systemPrompt, targetVersion?.promptId),
+    };
+  };
+  const analysedPrompt = () => snapshot?.prompt ?? (activeTab === 'custom' ? customPrompt : targetVersion?.systemPrompt ?? '');
+
+  // Step 1: diagnose. Saves nothing and does not rewrite the prompt.
   const handleRunAnalysis = async () => {
+    const input = getAnalysisInput();
+    if (input.transcript.length === 0) {
+      setAnalysisError('Paste or import a transcript first.');
+      return;
+    }
+    if (!input.prompt.trim()) {
+      setAnalysisError('Choose a use case or enter a system prompt first.');
+      return;
+    }
     setIsAnalyzing(true);
     setAnalysisError(null);
+    setEvolved(null);
 
     try {
-      let promptToAnalyze = targetVersion?.systemPrompt || 'You are an AI customer support agent.';
-      let transcriptMessages: { role: string; content: string }[] = [];
-
-      if (activeTab === 'custom') {
-        promptToAnalyze = customPrompt;
-        const lines = customTranscriptText.split('\n').filter(l => l.trim().length > 0);
-        transcriptMessages = lines.map(line => {
-          const isAgent = line.toLowerCase().startsWith('voice agent:') || line.toLowerCase().startsWith('agent:') || line.toLowerCase().startsWith('assistant:');
-          const content = line.replace(/^(customer|user|voice agent|agent|assistant):\s*/i, '');
-          return {
-            role: isAgent ? 'assistant' : 'user',
-            content: content
-          };
-        });
-      } else if (selectedRun) {
-        transcriptMessages = (selectedRun.messages || []).map(m => ({
-          role: m.sender === 'agent' ? 'assistant' : 'user',
-          content: m.content
-        }));
-      }
-
       const res = await apiFetch(`${API_BASE}/analyzer/analyze`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          original_system_prompt: promptToAnalyze,
-          transcript: transcriptMessages,
-          checklist: activeTab === 'runs' ? targetVersion?.checklistConstraints : undefined
+          original_system_prompt: input.prompt,
+          transcript: input.transcript,
+          checklist: input.checklist && input.checklist.length > 0 ? input.checklist : undefined
         })
       });
 
@@ -124,9 +220,7 @@ export const AnalyzerPage: React.FC = () => {
 
       const data: AnalyzerApiResponse = await res.json();
       setLiveReport(data);
-      setLiveHasChange(
-        !!data.improved_prompt && data.improved_prompt.trim() !== promptToAnalyze.trim()
-      );
+      setSnapshot(input);
 
       // If analyzing a saved conversation run, update its report in store
       if (activeTab === 'runs' && selectedRun) {
@@ -155,14 +249,17 @@ export const AnalyzerPage: React.FC = () => {
           sentimentScore: SENTIMENT_SCORE[sentiment],
           sentimentLabel: sentiment,
           analysisMode: data.mode ?? 'live',
-          improvedPrompt: data.improved_prompt,
+          // No rewrite yet: the user asks for one (and may never).
+          improvedPrompt: undefined,
+          needsEvolution: data.needs_evolution ?? data.failures.length > 0,
+          failures: data.failures,
           tokenCount: (data.prompt_tokens ?? 0) + (data.completion_tokens ?? 0),
           latencyMs: data.latency_ms ?? 0,
           costUsd: 0,
           rootCauseExplanation: data.failures.length > 0 
             ? data.failures.map(f => `[${f.severity}] ${f.failure_type}: ${f.reason}`).join(' | ')
             : 'No interaction failures detected. Conversation followed standard guidelines.',
-          suggestedPromptImprovement: data.improvement_summary,
+          suggestedPromptImprovement: '',
           createdAt: new Date().toISOString()
         };
         setConversationReport(selectedRun.id, updatedReport);
@@ -175,26 +272,73 @@ export const AnalyzerPage: React.FC = () => {
     }
   };
 
-  const handleApplyEvolution = async () => {
-    if (!liveReport && !selectedRun?.analysisReport) return;
-    setIsEvolving(true);
+  // Step 2 (only when the user asks): generate an evolved prompt. Still saves nothing.
+  const handleGenerateEvolution = async () => {
+    if (isGenerating) return;
+    const ctx = snapshot ?? getAnalysisInput();
+    const failures = liveReport?.failures ?? storedReport?.failures ?? [];
+    const failedChecklist = liveReport?.checklist_results
+      ? liveReport.checklist_results.filter(r => !r.passed).map(r => r.criteria)
+      : (storedReport?.checklistResults ?? []).filter(r => r.evaluated !== false && !r.passed).map(r => r.criteria);
 
+    setIsGenerating(true);
+    setAnalysisError(null);
     try {
-      const prevPrompt = activeTab === 'custom' 
-        ? customPrompt 
-        : (targetVersion?.systemPrompt || 'You are an AI customer support agent.');
-
-      const improvedPrompt = liveReport?.improved_prompt || selectedRun?.analysisReport?.improvedPrompt;
-      if (!improvedPrompt) {
-        setAnalysisError('This stored report has no rewritten prompt. Re-run the analysis to generate one.');
-        return;
+      const res = await apiFetch(`${API_BASE}/analyzer/evolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          original_system_prompt: ctx.prompt,
+          transcript: ctx.transcript,
+          failures,
+          failed_checklist: failedChecklist.slice(0, 20),
+        })
+      });
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => null);
+        throw new Error(errorData?.detail || `Evolve request failed with status ${res.status}`);
       }
+      const data: EvolveApiResponse = await res.json();
+      setEvolved({
+        prompt: data.improved_prompt,
+        summary: data.improvement_summary,
+        mode: data.mode,
+        latencyMs: data.latency_ms ?? null,
+        tokens: data.prompt_tokens != null && data.completion_tokens != null ? data.prompt_tokens + data.completion_tokens : null,
+      });
+      // Keep the rewrite on the saved run's report so it is still there when the run is reopened.
+      if (storedReport && selectedRun) {
+        setConversationReport(selectedRun.id, {
+          ...storedReport,
+          improvedPrompt: data.improved_prompt,
+          suggestedPromptImprovement: data.improvement_summary,
+        });
+      }
+    } catch (err: any) {
+      console.error('Prompt evolve error:', err);
+      setAnalysisError(err.message || 'Failed to generate an evolved prompt.');
+    } finally {
+      setIsGenerating(false);
+    }
+  };
 
-      const summary = liveReport?.improvement_summary || (
-        selectedRun?.analysisReport?.suggestedPromptImprovement || "Auto-evolved prompt via transcript analysis."
-      );
+  const handleDiscardEvolution = () => {
+    setEvolved(null);
+    if (storedReport && selectedRun && storedReport.improvedPrompt) {
+      setConversationReport(selectedRun.id, { ...storedReport, improvedPrompt: undefined, suggestedPromptImprovement: '' });
+    }
+  };
 
-      await saveEvolvedVersion(prevPrompt, improvedPrompt, summary);
+  // Step 3: the only place a version is saved, and it is saved once, under its use case.
+  const handleApplyEvolution = async () => {
+    const improved = evolved?.prompt ?? storedReport?.improvedPrompt;
+    if (!improved || isEvolving) return;
+    const ctx = snapshot ?? getAnalysisInput();
+    const summary = evolved?.summary || storedReport?.suggestedPromptImprovement || 'Evolved after transcript analysis.';
+
+    setIsEvolving(true);
+    try {
+      await saveEvolvedVersion(ctx.prompt, improved, summary, ctx.domain);
       navigate('/evolution');
     } catch (err: any) {
       console.error('Failed to evolve prompt:', err);
@@ -202,6 +346,105 @@ export const AnalyzerPage: React.FC = () => {
     } finally {
       setIsEvolving(false);
     }
+  };
+
+  /** The "want an improved prompt?" area, shared by the live result and a reopened saved report. */
+  const renderEvolveSection = (needsEvolution: boolean, savedPrompt?: string, savedSummary?: string) => {
+    const prompt = evolved?.prompt ?? savedPrompt;
+    const summary = evolved?.summary ?? savedSummary;
+    const ctxDomain = (snapshot ?? getAnalysisInput()).domain;
+
+    if (prompt) {
+      const unchanged = prompt.trim() === analysedPrompt().trim();
+      return (
+        <div className="space-y-4">
+          <div className="p-4 rounded-xl border border-indigo-500/30 bg-indigo-500/5 space-y-2">
+            <h4 className="text-[10px] font-bold text-indigo-300 flex items-center gap-1.5 uppercase tracking-wider">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+              Evolution Strategy
+            </h4>
+            <p className="text-xs text-zinc-300 leading-relaxed font-normal">{summary}</p>
+          </div>
+
+          {unchanged ? (
+            <div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs text-emerald-300 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>The rewrite left the prompt unchanged, so there is nothing to apply.</span>
+            </div>
+          ) : (
+            <>
+              <div className="space-y-2">
+                <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider flex items-center justify-between">
+                  Evolved System Instructions
+                  <span className="font-mono text-amber-400">Not saved yet</span>
+                </span>
+                <div className="p-3.5 rounded-xl border border-zinc-800 bg-zinc-950 font-mono text-[11px] text-zinc-200 max-h-48 overflow-y-auto whitespace-pre-wrap leading-relaxed">
+                  {prompt}
+                </div>
+                {evolved && (
+                  <p className="text-[10px] font-mono text-zinc-500">
+                    {evolved.mode === 'live' ? 'Written by the LLM' : 'Rule-based rewrite (no LLM answered)'}
+                    {evolved.latencyMs != null ? ` · ${evolved.latencyMs}ms` : ''}
+                    {evolved.tokens != null ? ` · ${evolved.tokens} tokens` : ''}
+                  </p>
+                )}
+              </div>
+
+              <button
+                onClick={handleApplyEvolution}
+                disabled={isEvolving}
+                className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-bold text-white flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg shadow-indigo-600/20"
+              >
+                {isEvolving ? <Loader2 className="w-4 h-4 animate-spin" /> : <GitCommit className="w-4 h-4" />}
+                {isEvolving ? 'Saving...' : 'Apply Evolution & View Diff'}
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+              <p className="text-[10px] text-zinc-500 text-center">Saves one new version under {domainLabel(ctxDomain)}.</p>
+            </>
+          )}
+          <button
+            onClick={handleDiscardEvolution}
+            className="w-full text-[11px] text-zinc-500 hover:text-zinc-300 underline cursor-pointer"
+          >
+            Discard this rewrite
+          </button>
+        </div>
+      );
+    }
+
+    const generateButton = (label: string, primary: boolean) => (
+      <button
+        onClick={handleGenerateEvolution}
+        disabled={isGenerating}
+        className={primary
+          ? 'w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-bold text-white flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg shadow-indigo-600/20'
+          : 'text-[11px] text-zinc-400 hover:text-zinc-200 underline disabled:opacity-50 cursor-pointer'}
+      >
+        {isGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : primary ? <Sparkles className="w-4 h-4" /> : null}
+        {isGenerating ? 'Writing an improved prompt...' : label}
+      </button>
+    );
+
+    return needsEvolution ? (
+      <div className="p-4 rounded-xl border border-indigo-500/30 bg-indigo-500/5 space-y-3">
+        <h4 className="text-[10px] font-bold text-indigo-300 flex items-center gap-1.5 uppercase tracking-wider">
+          <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+          Improve the prompt?
+        </h4>
+        <p className="text-xs text-zinc-300 leading-relaxed">
+          The analysis found problems a better prompt could fix. Want me to write an evolved prompt? Nothing is saved until you apply it.
+        </p>
+        {generateButton('Generate evolved prompt', true)}
+      </div>
+    ) : (
+      <div className="space-y-2">
+        <div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs text-emerald-300 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>No prompt change needed. The current prompt handled this conversation well.</span>
+        </div>
+        <div className="text-center">{generateButton('Generate an improved prompt anyway', false)}</div>
+      </div>
+    );
   };
 
   const severityBadge = (sev: string) => {
@@ -235,7 +478,7 @@ export const AnalyzerPage: React.FC = () => {
 
             <div className="grid grid-cols-2 p-1 bg-zinc-950 rounded-lg border border-zinc-850">
               <button
-                onClick={() => { setActiveTab('runs'); setLiveReport(null); }}
+                onClick={() => { setActiveTab('runs'); resetResults(); }}
                 className={`py-1.5 text-xs font-medium rounded-md transition-colors ${
                   activeTab === 'runs' ? 'bg-indigo-600 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
@@ -243,7 +486,7 @@ export const AnalyzerPage: React.FC = () => {
                 Saved Runs ({conversations.length})
               </button>
               <button
-                onClick={() => { setActiveTab('custom'); setLiveReport(null); }}
+                onClick={() => { setActiveTab('custom'); resetResults(); }}
                 className={`py-1.5 text-xs font-medium rounded-md transition-colors ${
                   activeTab === 'custom' ? 'bg-indigo-600 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
@@ -299,11 +542,13 @@ export const AnalyzerPage: React.FC = () => {
           ) : (
             <div className="p-4 space-y-3">
               <p className="text-[11px] text-zinc-400 leading-relaxed">
-                Paste any external customer support transcript or dialogue transcript on the right to diagnose failure modes and auto-evolve prompt guardrails.
+                Pick a use case, then paste or import any support transcript to diagnose failure modes. You decide afterwards whether to generate an evolved prompt.
               </p>
-              <div className="p-3 bg-zinc-950 border border-zinc-850 rounded-lg text-[10px] text-zinc-400 font-mono space-y-1">
+              <div className="p-3 bg-zinc-950 border border-zinc-850 rounded-lg text-[10px] text-zinc-400 font-mono space-y-1.5">
                 <span className="text-indigo-400 font-bold block uppercase tracking-wider">Format Guidance</span>
-                <div>Use "Customer: ..." and "Voice Agent: ..." lines.</div>
+                <div>One turn per line, starting with a speaker: Customer, Guest, User, Caller (customer side) or Voice Agent, Agent, AI, Bot, Support (agent side).</div>
+                <div>Timestamps are ignored. A line with no speaker continues the previous turn.</div>
+                <div>You can also import a .txt or .json file ([{'{'}role, content{'}'}] works).</div>
               </div>
             </div>
           )}
@@ -331,7 +576,7 @@ export const AnalyzerPage: React.FC = () => {
               {activeTab === 'custom' ? 'Custom Dialogue Transcript' : 'Conversation Transcript'}
             </h3>
             <span className="text-[10px] font-mono text-zinc-500 bg-zinc-900 px-2 py-0.5 rounded border border-zinc-800">
-              {activeTab === 'custom' ? 'Interactive Sandbox' : `Run ID: ${selectedRun?.id || 'none'}`}
+              {activeTab === 'custom' ? 'Paste or import' : `Run ID: ${selectedRun?.id || 'none'}`}
             </span>
           </div>
 
@@ -372,24 +617,57 @@ export const AnalyzerPage: React.FC = () => {
           {activeTab === 'custom' ? (
             <div className="max-w-3xl mx-auto space-y-4">
               <div className="space-y-1.5">
+                <label className="text-xs font-bold text-zinc-300">Use case</label>
+                <select
+                  value={customDomainId}
+                  onChange={(e) => handleDomainChange(e.target.value)}
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500/60 cursor-pointer"
+                >
+                  {DOMAINS_CONFIG.map(d => (
+                    <option key={d.id} value={d.id}>{d.emoji} {d.name}</option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-zinc-500">
+                  {customBase
+                    ? `Loaded the latest ${domainLabel(customDomainId)} prompt (v${customBase.versionNumber}) and its ${customBase.checklistConstraints.length}-item checklist. Anything you evolve is saved under ${domainLabel(customDomainId)}.`
+                    : 'No saved prompt for this use case yet. Enter one below.'}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
                 <label className="text-xs font-bold text-zinc-300 flex items-center gap-1.5">
                   <GitCommit className="w-3.5 h-3.5 text-indigo-400" />
                   Base System Prompt
+                  {customPromptEdited && <span className="font-mono text-[9px] text-amber-400">edited</span>}
                 </label>
                 <textarea
                   value={customPrompt}
-                  onChange={(e) => setCustomPrompt(e.target.value)}
-                  rows={3}
+                  onChange={(e) => { setCustomPrompt(e.target.value); setCustomPromptEdited(true); }}
+                  rows={6}
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-3 text-xs text-zinc-200 font-mono focus:outline-none focus:border-indigo-500/60"
                   placeholder="Enter base system instructions to evaluate..."
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-zinc-300 flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5 text-indigo-400" />
-                  Conversation Dialogue Transcript
-                </label>
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-zinc-300 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-indigo-400" />
+                    Conversation Dialogue Transcript
+                  </label>
+                  <div className="flex items-center gap-3">
+                    <label className="text-[11px] text-indigo-400 hover:text-indigo-300 underline cursor-pointer">
+                      Import file
+                      <input type="file" accept=".txt,.json,.md,.log,text/plain,application/json" onChange={handleImportFile} className="hidden" />
+                    </label>
+                    <button
+                      onClick={() => { setCustomTranscriptText(''); resetResults(); }}
+                      className="text-[11px] text-zinc-500 hover:text-zinc-300 underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
                 <textarea
                   value={customTranscriptText}
                   onChange={(e) => setCustomTranscriptText(e.target.value)}
@@ -397,6 +675,11 @@ export const AnalyzerPage: React.FC = () => {
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-3 text-xs text-zinc-200 font-mono leading-relaxed focus:outline-none focus:border-indigo-500/60"
                   placeholder="Customer: ...&#10;Voice Agent: ..."
                 />
+                <p className="text-[10px] text-zinc-500">
+                  {parsedTurns.length === 0
+                    ? 'No turns recognised yet.'
+                    : `Read as ${parsedTurns.length} turns: ${parsedTurns.filter(t => t.role === 'user').length} customer, ${parsedTurns.filter(t => t.role === 'assistant').length} agent.`}
+                </p>
               </div>
             </div>
           ) : selectedRun ? (
@@ -529,47 +812,8 @@ export const AnalyzerPage: React.FC = () => {
               )}
             </div>
 
-            {/* Improvement Summary */}
-            <div className="p-4 rounded-xl border border-indigo-500/30 bg-indigo-500/5 space-y-2">
-              <h4 className="text-[10px] font-bold text-indigo-300 flex items-center gap-1.5 uppercase tracking-wider">
-                <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-                Evolution Strategy
-              </h4>
-              <p className="text-xs text-zinc-300 leading-relaxed font-normal">
-                {liveReport.improvement_summary}
-              </p>
-            </div>
-
-            {liveHasChange ? (
-              <>
-                {/* Evolved Prompt Preview */}
-                <div className="space-y-2">
-                  <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider flex items-center justify-between">
-                    Evolved System Instructions
-                    <span className="font-mono text-indigo-400">Ready to save</span>
-                  </span>
-                  <div className="p-3.5 rounded-xl border border-zinc-800 bg-zinc-950 font-mono text-[11px] text-zinc-200 max-h-48 overflow-y-auto whitespace-pre-wrap leading-relaxed">
-                    {liveReport.improved_prompt}
-                  </div>
-                </div>
-
-                {/* Commit & View Diff Button */}
-                <button
-                  onClick={handleApplyEvolution}
-                  disabled={isEvolving}
-                  className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-bold text-white flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg shadow-indigo-600/20"
-                >
-                  {isEvolving ? <Loader2 className="w-4 h-4 animate-spin" /> : <GitCommit className="w-4 h-4" />}
-                  {isEvolving ? 'Persisting to SQLite...' : 'Apply Evolution & View Diff'}
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </>
-            ) : (
-              <div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs text-emerald-300 flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>No prompt change needed. The current prompt handled this conversation well.</span>
-              </div>
-            )}
+            {/* Step 2: asked for, not automatic */}
+            {renderEvolveSection(liveReport.needs_evolution ?? liveReport.failures.length > 0)}
           </div>
         ) : activeTab === 'runs' && selectedRun?.analysisReport ? (
           /* Stored Analysis Report */
@@ -657,29 +901,11 @@ export const AnalyzerPage: React.FC = () => {
               </p>
             </div>
 
-            {/* Auto-evolution Suggestion: only when the analyzer actually changed the prompt */}
-            {selectedRun.analysisReport.suggestedPromptImprovement &&
-              !!selectedRun.analysisReport.improvedPrompt &&
-              selectedRun.analysisReport.improvedPrompt.trim() !== (targetVersion?.systemPrompt ?? '').trim() && (
-              <div className="p-4 border border-indigo-500/25 rounded-xl bg-indigo-600/5 space-y-3">
-                <h4 className="text-[10px] font-semibold text-indigo-400 flex items-center gap-1.5 uppercase tracking-wider">
-                  <Lightbulb className="w-3.5 h-3.5 text-indigo-400" />
-                  Auto-evolution Suggestion
-                </h4>
-                <p className="text-[11px] text-zinc-300 leading-relaxed italic">
-                  "{selectedRun.analysisReport.suggestedPromptImprovement}"
-                </p>
-                <button 
-                  onClick={handleApplyEvolution}
-                  disabled={isEvolving || !selectedRun.analysisReport.improvedPrompt}
-                  title={selectedRun.analysisReport.improvedPrompt ? undefined : 'Re-run the analysis to generate a rewritten prompt'}
-                  className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-xs text-white font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                >
-                  {isEvolving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <GitCommit className="w-3.5 h-3.5" />}
-                  Evolve System Prompt & View Diff
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
+            {/* Step 2: asked for, not automatic */}
+            {renderEvolveSection(
+              selectedRun.analysisReport.needsEvolution ?? selectedRun.analysisReport.hasFailures,
+              selectedRun.analysisReport.improvedPrompt,
+              selectedRun.analysisReport.suggestedPromptImprovement,
             )}
           </div>
         ) : (

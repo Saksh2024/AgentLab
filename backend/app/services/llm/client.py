@@ -7,6 +7,8 @@ from app.core.config import settings
 from app.schemas.prompt import PromptGenerationResponse, EdgeCase
 from app.schemas.analyzer import (
     TranscriptAnalysisResponse,
+    TranscriptDiagnosis,
+    PromptRewrite,
     IdentifiedFailure,
     FailureCategory,
     Severity
@@ -712,7 +714,7 @@ class OpenAIClient:
     async def analyze_transcript_with_meta(self, system_prompt: str, transcript: list, checklist: list = None) -> tuple[TranscriptAnalysisResponse, dict]:
         """Return (analysis, meta). meta = {mode, latency_ms, prompt_tokens, completion_tokens}: facts measured here,
         never asked of the model. mode is "live" (LLM analysed), "offline" (no key) or "fallback" (LLM call failed)."""
-        meta = {"mode": "offline", "latency_ms": None, "prompt_tokens": None, "completion_tokens": None}
+        meta = {"mode": "offline", "latency_ms": None, "prompt_tokens": None, "completion_tokens": None, "needs_evolution": False}
         system_instruction = (
             "You are an expert Voice AI Quality Assurance evaluator. "
             "Your task is to analyze the following transcript of a Voice AI agent interacting with a customer. "
@@ -745,9 +747,7 @@ class OpenAIClient:
             "or checklist. Do not report stylistic wishes (for example 'could be warmer') when the request was handled correctly and the "
             "prompt's own constraints (such as brevity) were respected. Empathy is a failure only if the customer showed distress and the "
             "agent ignored it, or the agent was curt or dismissive. If the conversation went well, return an empty failures list.\n"
-            "You will provide an improvement summary explaining the overall updates.\n"
-            "Finally, rewrite the ORIGINAL system prompt into an improved prompt that fixes the failures you reported. If you reported "
-            "no failures, return the ORIGINAL system prompt unchanged, character for character, and say 'No changes needed.' in the summary."
+            "Do NOT rewrite the system prompt: you only diagnose here. A separate step rewrites it later, if the user asks."
         )
 
         if self.is_configured and self.client:
@@ -775,13 +775,13 @@ class OpenAIClient:
                         {"role": "system", "content": system_instruction},
                         {"role": "user", "content": transcript_text}
                     ],
-                    response_format=TranscriptAnalysisResponse,
+                    response_format=TranscriptDiagnosis,
                     temperature=0.2,
                 )
                 parsed_response = completion.choices[0].message.parsed
                 if parsed_response:
                     _record(completion, started)
-                    return self._skip_rewrite_when_passing(parsed_response, system_prompt), meta
+                    return self._finish_analysis(parsed_response, meta), meta
             except Exception as exc:
                 logger.warning(f"Structured output transcript analysis failed ({exc}), trying JSON fallback.")
                 started = time.perf_counter()
@@ -789,7 +789,7 @@ class OpenAIClient:
                     completion = await self.client.chat.completions.create(
                         model=self.model,
                         messages=[
-                            {"role": "system", "content": system_instruction + "\nOutput strictly in valid JSON matching TranscriptAnalysisResponse schema."},
+                            {"role": "system", "content": system_instruction + "\nOutput strictly in valid JSON with the keys failures, checklist_results and customer_sentiment."},
                             {"role": "user", "content": transcript_text}
                         ],
                         response_format={"type": "json_object"},
@@ -799,26 +799,105 @@ class OpenAIClient:
                     data = json.loads(content)
                     result = TranscriptAnalysisResponse(**data)
                     _record(completion, started)
-                    return self._skip_rewrite_when_passing(result, system_prompt), meta
+                    return self._finish_analysis(result, meta), meta
                 except Exception as json_exc:
                     logger.warning(f"Live LLM transcript analysis failed ({json_exc}), running heuristic QA evaluation engine.")
 
         # Intelligent Heuristic Quality Assurance & Prompt Evolution Engine
-        return self._skip_rewrite_when_passing(self._heuristic_analyze_transcript(system_prompt, transcript), system_prompt), meta
+        return self._finish_analysis(self._heuristic_analyze_transcript(system_prompt, transcript), meta), meta
 
     @staticmethod
-    def _skip_rewrite_when_passing(result: TranscriptAnalysisResponse, system_prompt: str) -> TranscriptAnalysisResponse:
-        """A conversation that passed every checklist item with no Medium-or-worse failure needs no prompt change.
-        Enforced here in code, not left to the model: the prompt is returned unchanged (so no new version is saved
-        and the UI offers no Evolve button). Low-severity notes stay visible; they just do not trigger a rewrite."""
+    def _needs_evolution(result: TranscriptAnalysisResponse) -> bool:
+        """Decided in code, not by the model: a rewrite is worth offering only when a checklist item failed or some
+        failure is Medium or worse. Low-severity notes stay visible but do not, on their own, call for a rewrite."""
         failed_item = any(not item.passed for item in result.checklist_results)
         serious = any(f.severity in (Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL) for f in result.failures)
-        if failed_item or serious:
-            return result
-        return result.model_copy(update={
-            "improved_prompt": system_prompt,
-            "improvement_summary": "No prompt change needed: every checklist item passed and no significant failure was found.",
-        })
+        return failed_item or serious
+
+    def _finish_analysis(self, result, meta: dict) -> TranscriptAnalysisResponse:
+        """Analysis never carries a rewrite (that is the separate evolve step) and always says whether one is worthwhile."""
+        meta["needs_evolution"] = self._needs_evolution(result)
+        data = result.model_dump()
+        data["improved_prompt"] = ""
+        data["improvement_summary"] = ""
+        return TranscriptAnalysisResponse(**data)
+
+    async def evolve_prompt_with_meta(self, system_prompt: str, transcript: list, failures: list, failed_checklist: list = None) -> tuple[PromptRewrite, dict]:
+        """Rewrite the prompt to fix the given failures. Runs only when the user asks for it, and saves nothing:
+        saving is a separate, explicit step so a version is never stored twice. Returns (rewrite, meta)."""
+        meta = {"mode": "offline", "latency_ms": None, "prompt_tokens": None, "completion_tokens": None}
+        failed_checklist = failed_checklist or []
+        instruction = (
+            "You improve the system prompt of an AI voice agent. You are given the ORIGINAL system prompt, a transcript, the "
+            "problems an evaluator found, and any failed checklist items.\n"
+            "Rules: make the SMALLEST changes that fix those problems. Keep the original structure, wording and every rule that "
+            "already works; never remove identity-verification, safety or brevity rules. Do not add rules that assume data the agent "
+            "cannot access (tell it to say it cannot see that information instead). Keep it suitable for spoken voice.\n"
+            "Return the COMPLETE rewritten prompt as improved_prompt, and in improvement_summary one or two sentences saying exactly "
+            "what changed and why. If nothing needs changing, return the original prompt unchanged and say so."
+        )
+        problems = "\n".join(
+            f"- [{f.severity.value}] {f.failure_type.value}: {f.reason} (suggested fix: {f.suggested_fix})" for f in failures
+        ) or "- (none listed; judge from the transcript)"
+        failed_items = "\n".join(f"- {c}" for c in failed_checklist) or "- (none)"
+        user_text = (
+            "ORIGINAL SYSTEM PROMPT:\n" + system_prompt + "\n\nTRANSCRIPT:\n"
+            + "\n".join(f"{str(m.get('role') or m.get('sender') or 'unknown').upper()}: {m.get('content', '')}" for m in transcript)
+            + "\n\nPROBLEMS FOUND:\n" + problems + "\n\nFAILED CHECKLIST ITEMS:\n" + failed_items + "\n"
+        )
+
+        if self.is_configured and self.client:
+            meta["mode"] = "fallback"
+
+            def _record(completion, started):
+                meta["mode"] = "live"
+                meta["latency_ms"] = int((time.perf_counter() - started) * 1000)
+                usage = getattr(completion, "usage", None)
+                meta["prompt_tokens"] = getattr(usage, "prompt_tokens", None) if usage else None
+                meta["completion_tokens"] = getattr(usage, "completion_tokens", None) if usage else None
+
+            def _clean(rewrite: PromptRewrite) -> PromptRewrite:
+                if not (rewrite.improved_prompt or "").strip():
+                    return PromptRewrite(improved_prompt=system_prompt, improvement_summary="No changes were produced.")
+                return rewrite
+
+            started = time.perf_counter()
+            try:
+                completion = await self.client.beta.chat.completions.parse(
+                    model=self.model,
+                    messages=[{"role": "system", "content": instruction}, {"role": "user", "content": user_text}],
+                    response_format=PromptRewrite,
+                    temperature=0.2,
+                )
+                parsed = completion.choices[0].message.parsed
+                if parsed:
+                    _record(completion, started)
+                    return _clean(parsed), meta
+            except Exception as exc:
+                logger.warning(f"Structured prompt rewrite failed ({exc}), trying JSON fallback.")
+                started = time.perf_counter()
+                try:
+                    completion = await self.client.chat.completions.create(
+                        model=self.model,
+                        messages=[
+                            {"role": "system", "content": instruction + "\nOutput strictly valid JSON with the keys improved_prompt and improvement_summary."},
+                            {"role": "user", "content": user_text},
+                        ],
+                        response_format={"type": "json_object"},
+                        temperature=0.2,
+                    )
+                    rewrite = PromptRewrite(**json.loads(completion.choices[0].message.content))
+                    _record(completion, started)
+                    return _clean(rewrite), meta
+                except Exception as json_exc:
+                    logger.warning(f"Live LLM prompt rewrite failed ({json_exc}), using the rule-based rewrite.")
+
+        evolved = self._evolve_prompt(system_prompt, failures)
+        if evolved.strip() == system_prompt.strip():
+            summary = "No changes were needed."
+        else:
+            summary = "Rule-based rewrite: " + "; ".join(f.suggested_fix for f in failures)
+        return PromptRewrite(improved_prompt=evolved, improvement_summary=summary), meta
 
     def _heuristic_analyze_transcript(self, system_prompt: str, transcript: list) -> TranscriptAnalysisResponse:
         """

@@ -37,7 +37,7 @@
 
 ### Backend Stack
 * **Framework**: FastAPI + Uvicorn (`http://localhost:8000`)
-* **Database**: SQLite (`agentlab.db`) through Python's built-in `sqlite3` (one table, `prompt_versions`)
+* **Database**: SQLite (`agentlab.db`) through Python's built-in `sqlite3` (one table, `prompt_versions`, with a `domain` column)
 * **LLM Integration**: `AsyncOpenAI` client pointed at any OpenAI-compatible endpoint through `OPENAI_BASE_URL` / `OPENAI_MODEL` (Groq `openai/gpt-oss-120b` in the deployed setup). Structured Outputs parsing, with a JSON-mode retry.
 * **Offline Fallback Engine**: Deep domain-specific heuristic compiler and dialogue simulator operating when `OPENAI_API_KEY` is absent, or when a live call fails. Every simulator reply says which path produced it (`mode`: `live`, `offline` or `fallback`).
 
@@ -62,10 +62,12 @@
 * **Reply-Source Badge**: Shows whether the latest reply came from the live LLM, the offline rules, a fallback after a failed LLM call, or no backend at all (`unreachable`).
 
 ### 4. Quality Analyzer (`/analyzer`)
-* **Transcript QA Evaluator**: The LLM sorts failures into 12 categories (`Ignored customer statement`, `Hallucination`, `Poor empathy`, `Wrong language`, `Repeated response`, `Conversation dead end`, `Missed objective`, `Poor escalation`, `Incorrect information`, `Overly verbose`, `Missing account data`, `Other`) with a severity of Low, Medium, High or Critical, a reason and a suggested fix. `Missing account data` covers placeholders and invented lookups: the application must supply the data, so the prompt is told to say it cannot see it instead of assuming it.
+* **Transcript QA Evaluator**: The LLM sorts failures into 13 categories (`Ignored customer statement`, `Hallucination`, `Poor empathy`, `Wrong language`, `Repeated response`, `Conversation dead end`, `Missed objective`, `Poor escalation`, `Incorrect information`, `Overly verbose`, `Missing account data`, `Unverified disclosure`, `Other`) with a severity of Low, Medium, High or Critical, a reason and a suggested fix. `Missing account data` covers placeholders and invented lookups: the application must supply the data, so the prompt is told to say it cannot see it instead of assuming it.
 * **Checklist Scoring**: The selected prompt version's checklist is sent with the transcript. The model returns pass/fail plus one sentence of evidence per item, and a customer-sentiment label.
 * **Measured Facts**: Mode, latency and token counts are measured by the backend, never produced by the model. Offline analysis shows "Not evaluated" for the checklist and "n/a" for model figures.
-* **Auto-Evolution Engine**: Outputs a complete rewritten prompt. Applying it saves a new numbered version in SQLite; a stored report keeps its rewritten prompt so it can be applied later. Offline, the same step uses rule-based patches.
+* **Three explicit steps, one save**: (1) *Analyze* diagnoses the conversation and saves nothing. The backend decides in code whether a rewrite is worthwhile (`needs_evolution`: a checklist item failed or a failure is Medium or worse). (2) *Generate evolved prompt* runs only when the user asks (`POST /analyzer/evolve`), also saves nothing, and works offline with rule-based patches. (3) *Apply* saves exactly one new version, tagged with its use case.
+* **Custom Sandbox**: choose a use case and its latest prompt and checklist load (so per-item scoring works there too). Paste a transcript or import a `.txt`/`.json` file. The reader accepts Customer/Guest/User/Caller and Voice Agent/Agent/AI/Bot/Support labels, ignores timestamps, and joins unlabelled lines to the previous turn.
+* **Per-use-case history**: each saved version stores its `domain` (hotel, airline, healthcare, pet_care, banking, telecom). Versions saved before domains existed keep a hotel-or-airline guess.
 
 ### 5. Prompt Evolution (`/evolution`)
 * **Version Diff Registry**: Compares prompt versions side-by-side with line-by-line diff highlighting, change descriptions, and score gain history.
@@ -78,9 +80,10 @@
 | :--- | :--- | :--- |
 | `POST` | `/api/v1/prompts/generate` | Generates system instructions, dialogue pipeline, and edge cases. |
 | `POST` | `/api/v1/simulator/chat` | Processes a turn. Body: `system_prompt`, `history`, `latest_message`, optional `scenario_context`. Returns `response` and `mode` (`live`, `offline`, `fallback`). |
-| `POST` | `/api/v1/analyzer/analyze` (or `/evaluate`) | Evaluates a transcript. Body: `original_system_prompt`, `transcript`, optional `checklist`. Returns `failures`, `checklist_results`, `customer_sentiment`, `improvement_summary`, `improved_prompt`, `mode`, `latency_ms`, `prompt_tokens`, `completion_tokens`. May save a new version. |
+| `POST` | `/api/v1/analyzer/analyze` (or `/evaluate`) | Evaluates a transcript. Body: `original_system_prompt`, `transcript`, optional `checklist`. Returns `failures`, `checklist_results`, `customer_sentiment`, `needs_evolution`, `mode`, `latency_ms`, `prompt_tokens`, `completion_tokens`. Diagnosis only: no rewrite, nothing saved. |
+| `POST` | `/api/v1/analyzer/evolve` | Generates an evolved prompt on request. Body: `original_system_prompt`, `transcript`, `failures`, `failed_checklist`. Returns `improved_prompt`, `improvement_summary`, `mode`, `latency_ms`, token counts. Saves nothing. |
 | `GET` | `/api/v1/versions/` | Fetches all prompt versions from SQLite database. |
-| `POST` | `/api/v1/versions/` | Persists a new prompt version to SQLite database. |
+| `POST` | `/api/v1/versions/` | Persists a new prompt version. Body: `previous_prompt`, `improved_prompt`, `summary_of_changes`, optional `domain`. This is the only call that saves a version from the Analyzer. |
 | `GET` | `/api/v1/versions/{id}/diff` | Computes structured line-by-line diff for a prompt version. |
 | `GET` | `/health` | Health check endpoint returning backend status. |
 

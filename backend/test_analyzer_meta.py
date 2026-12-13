@@ -107,33 +107,35 @@ def _passing(improved, severity=None):
     )
 
 
-def test_passing_conversation_with_only_a_low_note_gets_no_prompt_rewrite():
-    # Model rewrites the prompt anyway (the real-world case: "lacks empathy", Low); code must revert it.
-    client = _live_client(parse_result=_passing("You are a hotel concierge. Always be extra empathetic.", Severity.LOW))
-    result = _analyze(client)
-    assert result.improved_prompt == PROMPT                      # unchanged -> UI shows no Evolve button
-    assert "No prompt change needed" in result.improvement_summary
-    assert len(result.failures) == 1                              # the Low note stays visible
+def test_low_note_only_does_not_call_for_a_rewrite():
+    # The real-world case: everything passed, the model added a Low "lacks empathy" note.
+    result = _analyze(_live_client(parse_result=_passing("ignored", Severity.LOW)))
+    assert result.needs_evolution is False
+    assert len(result.failures) == 1                      # the Low note stays visible
 
 
-def test_clean_pass_with_no_failures_gets_no_prompt_rewrite():
-    result = _analyze(_live_client(parse_result=_passing("rewritten for no reason")))
-    assert result.improved_prompt == PROMPT and result.failures == []
+def test_clean_pass_does_not_call_for_a_rewrite():
+    result = _analyze(_live_client(parse_result=_passing("ignored")))
+    assert result.needs_evolution is False and result.failures == []
 
 
-def test_rewrite_is_kept_when_an_item_failed_or_a_serious_failure_exists():
-    keep = OpenAIClient._skip_rewrite_when_passing
-    assert keep(_analysis("better prompt"), PROMPT).improved_prompt == "better prompt"          # item failed
-    serious = _passing("better prompt", Severity.MEDIUM)
-    assert keep(serious, PROMPT).improved_prompt == "better prompt"                              # Medium failure
-    assert keep(_passing("better prompt", Severity.HIGH), PROMPT).improved_prompt == "better prompt"
+def test_rewrite_is_called_for_when_an_item_failed_or_a_serious_failure_exists():
+    assert _analyze(_live_client(parse_result=_analysis())).needs_evolution is True                     # item failed
+    assert _analyze(_live_client(parse_result=_passing("x", Severity.MEDIUM))).needs_evolution is True  # Medium
+    assert _analyze(_live_client(parse_result=_passing("x", Severity.HIGH))).needs_evolution is True    # High
 
 
-def test_instruction_tells_the_model_not_to_nitpick():
+def test_analysis_never_carries_a_rewrite():
+    # Even if the model volunteers one, /analyze must return it empty: the rewrite is a separate, on-demand step.
+    result = _analyze(_live_client(parse_result=_analysis("sneaky rewrite")))
+    assert result.improved_prompt == "" and result.improvement_summary == ""
+
+
+def test_instruction_tells_the_model_not_to_nitpick_or_rewrite():
     client = _live_client(parse_result=_analysis())
     _analyze(client)
     system = client.client.beta.chat.completions.parse.call_args.kwargs["messages"][0]["content"]
-    assert "NO-NITPICK RULE" in system and "unchanged" in system
+    assert "NO-NITPICK RULE" in system and "Do NOT rewrite the system prompt" in system
 
 
 def test_json_fallback_still_counts_as_live():

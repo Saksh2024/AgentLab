@@ -6,6 +6,11 @@ from app.schemas.version import PromptVersionCreate, PromptVersionResponse, Diff
 logger = logging.getLogger(__name__)
 
 
+# The frontend ships built-in versions with these numbers (ver_v30/40/50/60). A saved version must never reuse one,
+# or the two would overwrite each other in the UI once the shared counter got that high.
+RESERVED_VERSION_NUMBERS = frozenset({30, 40, 50, 60})
+
+
 class VersionService:
 
     def create_version(self, data: PromptVersionCreate) -> PromptVersionResponse:
@@ -14,13 +19,15 @@ class VersionService:
             # Determine the next version number
             row = conn.execute("SELECT COALESCE(MAX(version_number), 0) AS max_ver FROM prompt_versions").fetchone()
             next_version = row["max_ver"] + 1
+            while next_version in RESERVED_VERSION_NUMBERS:
+                next_version += 1
 
             cursor = conn.execute(
                 """
-                INSERT INTO prompt_versions (version_number, previous_prompt, improved_prompt, summary_of_changes)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO prompt_versions (version_number, previous_prompt, improved_prompt, summary_of_changes, domain)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (next_version, data.previous_prompt, data.improved_prompt, data.summary_of_changes)
+                (next_version, data.previous_prompt, data.improved_prompt, data.summary_of_changes, data.domain)
             )
             conn.commit()
             new_id = cursor.lastrowid

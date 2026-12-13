@@ -287,7 +287,8 @@ export const PromptStudioPage: React.FC = () => {
     await saveEvolvedVersion(
       generatedData.systemPrompt || 'Base compiled system instructions.',
       systemPromptEdit,
-      changeNote || 'Developer studio compile & domain customization.'
+      changeNote || 'Developer studio compile & domain customization.',
+      selectedDomainId
     );
 
     const newVerId = createNewPromptVersion(
