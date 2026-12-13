@@ -42,10 +42,9 @@ class TranscriptAnalysisRequest(BaseModel):
         description="Optional checklist of requirements to score pass/fail against the transcript"
     )
 
-class TranscriptAnalysisResponse(BaseModel):
+class TranscriptDiagnosis(BaseModel):
+    """What the analysis call asks the model for: diagnosis only. The prompt rewrite is a separate, on-demand step."""
     failures: List[IdentifiedFailure] = Field(..., description="List of identified issues in the transcript")
-    improvement_summary: str = Field(..., description="High-level summary of the improvements made")
-    improved_prompt: str = Field(..., description="A complete, optimized rewrite of the original system prompt that addresses the failures")
     checklist_results: List[ChecklistResult] = Field(
         default_factory=list,
         description="One entry per requested checklist item; empty when no checklist was supplied"
@@ -54,6 +53,13 @@ class TranscriptAnalysisResponse(BaseModel):
         default="neutral",
         description="The CUSTOMER's overall tone across the conversation, judged from the customer's own messages"
     )
+
+
+class TranscriptAnalysisResponse(TranscriptDiagnosis):
+    # Left empty by /analyze. They are filled by /evolve (and by the offline heuristic engine, which still
+    # produces a rewrite in one pass for the legacy test scripts).
+    improvement_summary: str = Field(default="", description="Summary of the rewrite; empty until /evolve runs")
+    improved_prompt: str = Field(default="", description="Rewritten prompt; empty until /evolve runs")
 
 
 class AnalysisApiResponse(TranscriptAnalysisResponse):
@@ -65,3 +71,26 @@ class AnalysisApiResponse(TranscriptAnalysisResponse):
     latency_ms: Optional[int] = Field(default=None, description="Measured wall-clock time of the LLM analysis call")
     prompt_tokens: Optional[int] = Field(default=None, description="Input tokens reported by the provider")
     completion_tokens: Optional[int] = Field(default=None, description="Output tokens reported by the provider")
+    needs_evolution: bool = Field(
+        default=False,
+        description="Computed in code, not by the model: true when a checklist item failed or a failure is Medium or worse"
+    )
+
+
+class PromptRewrite(BaseModel):
+    improved_prompt: str = Field(..., description="The complete rewritten system prompt")
+    improvement_summary: str = Field(..., description="One or two sentences saying exactly what changed and why")
+
+
+class PromptEvolveRequest(BaseModel):
+    original_system_prompt: str = Field(..., description="The prompt that was analysed")
+    transcript: List[dict] = Field(default_factory=list, description="The analysed conversation (role, content)")
+    failures: List[IdentifiedFailure] = Field(default_factory=list, description="Failures found by /analyze")
+    failed_checklist: List[str] = Field(default_factory=list, max_length=20, description="Checklist items that failed")
+
+
+class PromptEvolveResponse(PromptRewrite):
+    mode: Literal["live", "offline", "fallback"] = Field(default="live")
+    latency_ms: Optional[int] = None
+    prompt_tokens: Optional[int] = None
+    completion_tokens: Optional[int] = None

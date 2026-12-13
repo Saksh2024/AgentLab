@@ -46,8 +46,12 @@ export interface AnalysisReport {
   sentimentLabel?: 'positive' | 'neutral' | 'negative';
   // Set only on reports produced by a real analysis run. Reports without it are seeded sample data.
   analysisMode?: 'live' | 'offline' | 'fallback';
-  // The full rewritten prompt from that run, so "Evolve" can save it later (suggestedPromptImprovement is just the summary).
+  // Filled only after the user asks for an evolved prompt (a separate step from the analysis) and the backend returns one.
   improvedPrompt?: string;
+  // Whether the analysis says a rewrite is worthwhile (a checklist item failed or a Medium+ failure). Decided by the backend.
+  needsEvolution?: boolean;
+  // The raw failures from the analysis, kept so the evolve step can send them to the backend later.
+  failures?: { failure_type: string; severity: 'Low' | 'Medium' | 'High' | 'Critical'; reason: string; suggested_fix: string }[];
   tokenCount: number;
   latencyMs: number;
   costUsd: number;

@@ -65,7 +65,7 @@ interface AppState {
   fetchVersions: () => Promise<void>;
   setConversationReport: (conversationId: string, report: AnalysisReport) => void;
   addConversation: (conv: Conversation) => void;
-  saveEvolvedVersion: (previousPrompt: string, improvedPrompt: string, summary: string) => Promise<string | null>;
+  saveEvolvedVersion: (previousPrompt: string, improvedPrompt: string, summary: string, domain?: string) => Promise<string | null>;
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -591,13 +591,35 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (res.ok) {
         const data = await res.json();
         // Map backend Version to frontend PromptVersion
+        // Versions the backend seeds itself (see SEED_VERSION_DOMAINS in backend/app/db.py): they keep their built-in handling.
+        const SEEDED_NUMBERS = new Set([1, 2, 3, 13, 14]);
         const mappedFromBackend: PromptVersion[] = data.map((v: any) => {
           const sysLower = (v.improved_prompt || '').toLowerCase();
           const isHotel = sysLower.includes('hotel') || sysLower.includes('motel') || sysLower.includes('stay') || sysLower.includes('concierge');
-          
+          const versionId = `ver_v${v.version_number}`;
+
+          // The saved domain decides which use case a version belongs to. Rows saved before domains existed have none,
+          // so they keep the old keyword guess (hotel or airline).
+          const domainConfig = DOMAINS_CONFIG.find(d => d.id === v.domain);
+          if (domainConfig && !SEEDED_NUMBERS.has(v.version_number)) {
+            // A version the user saved: keep its domain's own checklist, flow and edge cases (the domain's built-in version).
+            const builtIn = mockPromptVersions.find(b => b.id === domainConfig.defaultVersionId);
+            return {
+              id: versionId,
+              promptId: domainConfig.promptId,
+              versionNumber: v.version_number,
+              systemPrompt: v.improved_prompt,
+              checklistConstraints: builtIn?.checklistConstraints ?? ['Warmly greet the customer', 'Verify identity before sharing details'],
+              conversationFlow: builtIn?.conversationFlow ?? ['Greeting and query parsing'],
+              edgeCases: builtIn?.edgeCases ?? [],
+              changeDescription: v.summary_of_changes,
+              createdAt: v.timestamp,
+            };
+          }
+
           return {
-            id: `ver_v${v.version_number}`,
-            promptId: isHotel ? 'prm_hotel_concierge' : 'prm_flight_support',
+            id: versionId,
+            promptId: domainConfig?.promptId ?? (isHotel ? 'prm_hotel_concierge' : 'prm_flight_support'),
             versionNumber: v.version_number,
             systemPrompt: v.improved_prompt,
             checklistConstraints: isHotel
@@ -669,7 +691,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
 
-  saveEvolvedVersion: async (previousPrompt: string, improvedPrompt: string, summary: string) => {
+  saveEvolvedVersion: async (previousPrompt: string, improvedPrompt: string, summary: string, domain?: string) => {
     try {
       const res = await apiFetch(`${API_BASE}/versions/`, {
         method: 'POST',
@@ -678,6 +700,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           previous_prompt: previousPrompt,
           improved_prompt: improvedPrompt,
           summary_of_changes: summary,
+          // Each use case keeps its own history; the backend stores the domain with the version.
+          ...(domain ? { domain } : {}),
         }),
       });
       if (res.ok) {

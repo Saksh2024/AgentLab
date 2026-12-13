@@ -31,6 +31,9 @@ def _get_db_path() -> Path:
 # Database file location
 DB_PATH = _get_db_path()
 
+# The seeded versions belong to these domains (ids match frontend DOMAINS_CONFIG).
+SEED_VERSION_DOMAINS = {"airline": (1, 2, 3), "hotel": (13, 14)}
+
 
 def get_connection() -> sqlite3.Connection:
     """Return a configured sqlite3 connection with row_factory for dict-like access."""
@@ -54,6 +57,10 @@ def init_db() -> None:
                 summary_of_changes TEXT NOT NULL
             )
         """)
+        # Each use case (domain) keeps its own prompt history. Older databases lack the column, so add it in place.
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(prompt_versions)")}
+        if "domain" not in columns:
+            conn.execute("ALTER TABLE prompt_versions ADD COLUMN domain TEXT")
         conn.commit()
         
         # Seed initial prompt versions if the table is empty
@@ -107,5 +114,14 @@ def init_db() -> None:
             )
             conn.commit()
             logger.info("Initial prompt versions seeded successfully.")
+
+        # Tag the seeded rows (and any untagged legacy row with a known seed number) with their domain.
+        for domain, numbers in SEED_VERSION_DOMAINS.items():
+            marks = ",".join("?" for _ in numbers)
+            conn.execute(
+                f"UPDATE prompt_versions SET domain = ? WHERE domain IS NULL AND version_number IN ({marks})",
+                (domain, *numbers),
+            )
+        conn.commit()
     logger.info("Database initialized successfully.")
 

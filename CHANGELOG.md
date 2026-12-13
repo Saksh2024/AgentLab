@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.6.3] - 2026-12-14
+
+Analyzer flow reworked: ask first, generate on request, save once, and keep each use case's prompts separate. This replaces the 1.6.2 mechanism that reverted the rewrite in code.
+
+### Changed
+* **Analyze and evolve are now two steps, and neither saves anything.** `POST /analyzer/analyze` returns only the diagnosis (failures, per-item checklist, sentiment, measured metrics) plus `needs_evolution`, computed in code (a checklist item failed or a failure is Medium or worse). A new `POST /analyzer/evolve` writes the improved prompt, only when the user clicks "Generate evolved prompt". The model is no longer asked to rewrite the prompt during analysis, which also saves tokens on every run.
+* The Analyzer page shows "Improve the prompt?" after an analysis. If nothing needs changing it says so and offers "Generate an improved prompt anyway". A generated rewrite can be applied or discarded.
+
+### Fixed
+* **Every evolve was saved twice**: the server saved a version during analysis and the Apply button saved it again, on saved runs and in the sandbox alike (and re-running an analysis saved yet another). Now only Apply saves, once.
+* **Saved prompts had no use case**: the database stored no domain and the browser guessed hotel or airline from keywords, so a banking or telecom prompt saved from the sandbox was filed under Airline with an invented checklist. Versions now store their `domain` (new column, added to existing databases automatically; the seeded versions are tagged), and a new version inherits its own use case's checklist.
+* New versions can no longer take the numbers the frontend reserves for its built-in Healthcare, Pet Care, Banking and Telecom prompts (30, 40, 50, 60), which would have overwritten them once the shared counter got that high.
+
+### Added
+* **Custom Sandbox use-case picker**: choosing a use case loads its latest prompt and checklist; evolved prompts are saved under that use case. Prompt Studio saves are tagged with the selected use case too.
+* **Transcript import and a tolerant reader**: import `.txt`/`.json`, or paste text. Recognises more speaker labels, ignores timestamps and markdown bold, and joins unlabelled lines to the previous turn (a multi-line agent reply was previously read as customer turns). The sandbox shows how many turns it read.
+* Tests: `test_evolve_and_versions.py` (13), plus updated `test_analyzer_meta.py`.
+
+---
+
 ## [1.6.2] - 2026-12-14
 
 ### Fixed
