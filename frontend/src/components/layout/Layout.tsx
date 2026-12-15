@@ -2,7 +2,9 @@ import React, { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAppStore } from '../../store/useAppStore';
 import { SimulatorModeBadge } from '../ui/SimulatorModeBadge';
+import { usePlaceholderMode } from '../../features/dashboard/usePlaceholderMode';
 import {
+  FlaskConical,
   LayoutDashboard,
   Terminal,
   MessageSquareCode,
@@ -21,6 +23,7 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
   const location = useLocation();
   const profile = 'Senior Solutions Eng';
   const { fetchVersions, simulatorMode } = useAppStore();
+  const showPlaceholderNote = usePlaceholderMode() && location.pathname === '/';
 
   useEffect(() => {
     fetchVersions();
@@ -104,6 +107,15 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
           <p className="text-[10px] text-zinc-600 font-mono leading-relaxed">
             Shows whether the last reply came from the live LLM or from scripted offline replies.
           </p>
+          {showPlaceholderNote && (
+            <p className="mt-3 pt-3 border-t border-[#1f1f23] text-[10px] text-zinc-600 font-mono leading-relaxed">
+              <span className="inline-flex items-center gap-1 text-amber-500/80 font-bold uppercase tracking-wider">
+                <FlaskConical className="w-2.5 h-2.5" aria-hidden="true" />
+                Placeholder
+              </span>{' '}
+              = illustrative, never measured. Replaced once a conversation is analysed. Versions, diffs and persona counts are real.
+            </p>
+          )}
         </div>
       </aside>
 
