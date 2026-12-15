@@ -4,6 +4,7 @@ import { useAppStore } from '../../../store/useAppStore';
 import { DOMAINS_CONFIG, detectDomainFromPrompt, getDomainCustomerProfiles, mockConversations } from '../../../services/mockDb';
 import { buildDashboardData, relativeTime, runsFromConversations } from '../dashboardData';
 import { PLACEHOLDER_RUNS } from '../placeholderRuns';
+import { usePlaceholderMode } from '../usePlaceholderMode';
 import { 
   GitCommit,
   Play,
@@ -26,7 +27,8 @@ import {
   CreditCard,
   Wifi,
   Layers,
-  ArrowRight
+  ArrowRight,
+  FlaskConical
 } from 'lucide-react';
 
 // --- Display models. Every number on this page is computed from app state in ../dashboardData.ts. ---
@@ -134,7 +136,11 @@ const PRODUCTION_DOMAINS: DomainHealthItem[] = [
 // ─── MULTI-DOMAIN RECENT TRANSCRIPT ANALYSES ─────────────────────────────────
 /** Marks anything that comes from placeholder runs rather than measured ones. */
 const PlaceholderTag: React.FC<{ className?: string }> = ({ className = '' }) => (
-  <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border border-dashed border-amber-500/50 bg-amber-500/5 text-amber-400 uppercase tracking-wider shrink-0 ${className}`}>
+  <span
+    title="Placeholder: illustrative figure, never measured. See the note in the sidebar."
+    className={`inline-flex items-center gap-1 text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border border-dashed border-amber-500/50 bg-amber-500/5 text-amber-400 uppercase tracking-wider shrink-0 ${className}`}
+  >
+    <FlaskConical className="w-2.5 h-2.5" aria-hidden="true" />
     Placeholder
   </span>
 );
@@ -167,7 +173,7 @@ export const DashboardPage: React.FC = () => {
   const sampleIds = useMemo(() => new Set(mockConversations.map(c => c.id)), []);
   const realRuns = useMemo(() => runsFromConversations(conversations, testCases), [conversations, testCases]);
   const realConversationCount = conversations.filter(c => !sampleIds.has(c.id)).length;
-  const showPlaceholder = realRuns.length === 0;
+  const showPlaceholder = usePlaceholderMode();
   const data = useMemo(
     () => buildDashboardData({
       versions,
@@ -272,18 +278,6 @@ export const DashboardPage: React.FC = () => {
             </div>
           </div>
         </div>
-
-        {showPlaceholder && (
-          <div className="rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 px-5 py-3.5 flex items-start gap-3">
-            <PlaceholderTag className="mt-0.5" />
-            <p className="text-xs text-amber-200/90 leading-relaxed">
-              No run data yet, so the sections tagged <strong>Placeholder</strong> show illustrative figures that were never measured.
-              They go through the same pipeline as real data and are replaced the moment a conversation is analysed
-              (today from this browser session; a backend run store only needs to supply the same run records).
-              Prompt versions, version diffs and persona counts are real either way.
-            </p>
-          </div>
-        )}
 
         {/* ─── 4 Top KPI Metric Cards (computed from app state) ──── */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
