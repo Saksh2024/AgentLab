@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.6.7] - 2026-12-16
+
+Small dashboard layout change, plus the first live checks of the 1.6.x behaviours.
+
+### Changed
+* **Placeholder note moved out of the dashboard.** The full-width amber banner is gone. The **Placeholder** tag now carries a small flask icon and a tooltip, and the explanation sits as small print at the bottom of the sidebar. The note shows only on the dashboard and only while no conversation has been analysed.
+* New `usePlaceholderMode` hook (`features/dashboard/usePlaceholderMode.ts`) decides when placeholder mode is on, so the sidebar note and the dashboard tags always agree.
+
+### Verified live (2026-12-16, Render, Groq `openai/gpt-oss-120b`)
+* **Unverified disclosure fires.** A deliberately bad Hotel chat (agent used the caller's name, then listed three holds, before any verification) produced two *Unverified disclosure* failures at High severity.
+* **One Generate then Apply gives one version.** Banking sample, Analyze, Generate, Apply: the Banking & Fraud filter on the Evolution page showed exactly one new version (v15, from v14), tagged Banking & Fraud.
+* **Placeholder mode shows** the banner and Placeholder tags on a fresh dashboard. **Not yet seen live:** the placeholders disappearing after an analysis.
+
+---
+
 ## [1.6.6] - 2026-12-14
 
 Documentation and housekeeping after pull request #12. No application code changed.

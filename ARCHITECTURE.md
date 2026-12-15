@@ -152,7 +152,7 @@ flowchart LR
 
 - A **`RunRecord`** is one analysed conversation: version id, score, failures with severity, mode, measured latency and tokens (null unless a live analysis measured them), time. It is the contract between any data source and the page.
 - **Today** the source is the browser session. Conversations with no real analysis (including the built-in demo conversations, whose reports are samples) are ignored.
-- **With no real run** the page runs the same code over 12 illustrative `PLACEHOLDER_RUNS`. Every affected section is tagged *Placeholder* and a banner says none of it was measured. They are never mixed with real runs.
+- **With no real run** the page runs the same code over 12 illustrative `PLACEHOLDER_RUNS`. Every affected section is tagged *Placeholder*, and a small note in the sidebar says none of it was measured. They are never mixed with real runs.
 - **Registry facts are always real:** the version list, line-level diffs, persona counts and the newest version per use case.
 - **Connecting a run store later** means persisting a run when an analysis completes, exposing it (for example `GET /api/v1/runs`), and writing one adapter that returns `RunRecord[]`. No endpoint exists yet.
 

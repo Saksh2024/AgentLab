@@ -54,7 +54,7 @@ Every figure is computed in `frontend/src/features/dashboard/dashboardData.ts` f
 * **Analyzer Score by Prompt Version**: mean score of the runs on each version, and the change versus the previous version of the same use case once both have runs.
 * **Recent Prompt Versions**: real line-level counts (added, removed, modified) against the previous version of the same use case.
 * **Failure types and recent analyses**: counted from the runs, filterable by use case.
-* **Placeholder mode**: with no analysed conversations, the page runs the same pipeline over 12 illustrative runs (`placeholderRuns.ts`). Every affected section carries a **Placeholder** tag and a banner explains it. They are never measured and never mixed with real runs: the first real analysis replaces them all.
+* **Placeholder mode**: with no analysed conversations, the page runs the same pipeline over 12 illustrative runs (`placeholderRuns.ts`). Every affected section carries a **Placeholder** tag and a small note in the sidebar explains it. They are never measured and never mixed with real runs: the first real analysis replaces them all.
 * **Where runs come from today**: `runsFromConversations()` reads this browser session's analysed conversations. There is no stored run history, so figures reset on reload. Built-in demo conversations carry sample reports and are ignored.
 
 #### Connecting a run store later (not implemented)
